@@ -34,10 +34,6 @@ struct InstallerInputs {
 [[nodiscard]] auto set_root_password(std::string_view password, std::string_view mountpoint) noexcept
     -> std::expected<void, std::string>;
 
-/// Enables autologin for the specified display manager and user.
-[[nodiscard]] auto enable_autologin(std::string_view dm, std::string_view username, std::string_view mountpoint) noexcept
-    -> std::expected<void, std::string>;
-
 }  // namespace cachyos::installer
 
 CACHYOS_INSTALLER_EXPORT_END

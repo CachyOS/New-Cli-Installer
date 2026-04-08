@@ -141,13 +141,4 @@ auto boot_encrypted_setting(std::string_view mountpoint, std::string_view uefi_m
     return true;
 }
 
-auto setup_luks_keyfile(std::string_view mountpoint) noexcept
-    -> std::expected<void, std::string> {
-    const auto& devices = block_devices();
-    if (!devices) {
-        return std::unexpected(devices.error());
-    }
-    return ::setup_luks_keyfile(*devices, mountpoint);
-}
-
 }  // namespace cachyos::installer

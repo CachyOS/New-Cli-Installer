@@ -10,6 +10,7 @@
 #include "gucc/timezone.hpp"
 #include "gucc/user.hpp"
 
+#include <optional>     // for optional
 #include <string>       // for string
 #include <string_view>  // for string_view
 #include <utility>      // for move
@@ -25,6 +26,10 @@ using namespace std::string_literals;
 namespace {
 
 using cachyos::installer::SystemSettings;
+
+auto non_empty(const std::string& value) -> std::optional<std::string> {
+    return value.empty() ? std::nullopt : std::optional{value};
+}
 
 auto apply_hw_clock(SystemSettings::HwClock hw_clock, std::string_view mountpoint) noexcept -> std::expected<void, std::string> {
     const bool is_utc = hw_clock == SystemSettings::HwClock::UTC;
@@ -51,7 +56,7 @@ auto apply_system_settings(const SystemSettings& settings, std::string_view moun
     // Locale
     if (!settings.locale.empty()) {
         spdlog::info("Setting locale: {}", settings.locale);
-        if (auto res = gucc::locale::set_locale(settings.locale, mountpoint); !res) {
+        if (auto res = gucc::locale::set_locale(settings.locale, mountpoint, settings.formats_locale); !res) {
             return lift(std::move(res), "failed to set locale");
         }
     }
@@ -59,7 +64,11 @@ auto apply_system_settings(const SystemSettings& settings, std::string_view moun
     // Xkbmap
     if (!settings.xkbmap.empty()) {
         spdlog::info("Setting xkbmap: {}", settings.xkbmap);
-        if (auto res = gucc::locale::set_xkbmap(settings.xkbmap, mountpoint); !res) {
+        gucc::keyboard::Config keyboard{};
+        keyboard.x11_layout  = settings.xkbmap;
+        keyboard.x11_model   = non_empty(settings.xkb_model);
+        keyboard.x11_variant = non_empty(settings.xkb_variant);
+        if (auto res = gucc::keyboard::apply(keyboard, mountpoint); !res) {
             return lift(std::move(res), fmt::format(FMT_COMPILE("failed to set xkbmap: {}"), settings.xkbmap));
         }
     }
@@ -105,6 +114,7 @@ auto create_user(const UserSettings& settings, std::string_view mountpoint,
 
     const gucc::user::UserInfo user_info{
         .username      = settings.username,
+        .full_name     = settings.full_name,
         .password      = settings.password,
         .shell         = settings.shell,
         .sudoers_group = "wheel"sv,
@@ -119,11 +129,6 @@ auto create_user(const UserSettings& settings, std::string_view mountpoint,
 auto set_root_password(std::string_view password, std::string_view mountpoint) noexcept
     -> std::expected<void, std::string> {
     return lift(gucc::user::set_root_password(password, mountpoint));
-}
-
-auto enable_autologin(std::string_view dm, std::string_view username, std::string_view mountpoint) noexcept
-    -> std::expected<void, std::string> {
-    return lift(gucc::user::enable_autologin(dm, username, mountpoint), "failed to enable autologin");
 }
 
 }  // namespace cachyos::installer

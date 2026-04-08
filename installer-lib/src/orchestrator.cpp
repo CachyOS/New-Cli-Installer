@@ -148,12 +148,17 @@ auto plan_steps(const InstallContext& ctx) noexcept -> std::vector<StepId> {
         // NOTE(vnepogodin): generally OEM setup should be after all installs, partitions etc
         StepId::SystemSettings,
         StepId::MachineId,
+        // before the desktop, as in Calamares: the GPU drivers chwd installs must already
+        // provide vulkan-driver, or pacman picks provider #1 (mesa-git) for netinstall groups
+        StepId::Chwd,
         StepId::Desktop,
         StepId::DesktopConfigure,
-        StepId::Chwd,
     });
     if (ctx.resolved_server) {
         plan.append_range(std::initializer_list{StepId::ServerPackages, StepId::ServerFirewall});
+    }
+    if (!ctx.additional_packages.empty()) {
+        plan.push_back(StepId::AdditionalPackages);
     }
     // after the system packages, so the login shell and groups exist
     plan.push_back(StepId::Users);
@@ -202,11 +207,13 @@ auto run_step(StepId step, const InstallRequest& request) noexcept -> StepOutcom
     case StepId::MachineId:
         return from_expected(steps::machine_id(ctx), step);
     case StepId::Desktop:
-        return from_expected(steps::desktop(ctx), step);
+        return from_expected(steps::desktop(request.sys, ctx), step);
     case StepId::DesktopConfigure:
         return from_expected(steps::desktop_configure(ctx), step);
     case StepId::ServerPackages:
-        return from_expected(steps::server_packages(ctx), step);
+        return from_expected(steps::server_packages(request.sys, ctx), step);
+    case StepId::AdditionalPackages:
+        return from_expected(steps::additional_packages(ctx), step);
     case StepId::SshKeys:
         return from_expected(steps::ssh_keys(request.user, ctx), step);
     case StepId::ServerFirewall:
@@ -270,6 +277,11 @@ auto run(InstallContext& ctx,
         }
         if (layout->luks_passphrase) {
             gucc::logger::register_secret(*layout->luks_passphrase);
+        }
+    }
+    if (const auto* layout = std::get_if<partition_strategy::EditLayout>(&ctx.strategy); layout != nullptr) {
+        for (const auto& mount : layout->mounts | std::ranges::views::filter(&StagedMount::luks)) {
+            gucc::logger::register_secret(mount.luks_passphrase);
         }
     }
 

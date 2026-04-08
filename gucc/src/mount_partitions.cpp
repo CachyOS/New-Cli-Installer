@@ -92,7 +92,7 @@ auto setup_esp_partition(std::string_view device, std::string_view mountpoint, s
     }
 
     // Mount the partition. boot is always vfat so hardcode as so
-    const auto& boot_opts = fs::get_default_mount_opts(fs::FilesystemType::Vfat, is_ssd);
+    const auto& boot_opts = fs::get_default_mount_opts(fs::FilesystemType::Vfat, fs::disk_kind(device, is_ssd));
     if (auto res = mount_partition(device, full_mountpoint, boot_opts, "vfat"sv); !res) {
         return std::unexpected(std::move(res.error()));
     }

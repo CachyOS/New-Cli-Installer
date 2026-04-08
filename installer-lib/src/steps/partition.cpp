@@ -29,6 +29,7 @@ using namespace std::string_view_literals;
 namespace {
 
 using cachyos::installer::MountSelections;
+using cachyos::installer::StagedMount;
 
 // helper type for the visitor
 template <class... Ts>
@@ -136,6 +137,21 @@ auto partition(InstallContext& ctx) noexcept
                 selections->root  = {};
             }
 
+            return record(*std::move(selections));
+        },
+        [&](const partition_strategy::EditLayout& layout) -> std::expected<void, std::string> {
+            spdlog::info("applying {} partition edits on '{}'", layout.ops.size(), layout.device);
+            auto selections = partition_planner::apply_partition_plan(layout.device, layout.ops, layout.mounts, is_efi);
+            if (!selections) {
+                return std::unexpected(std::move(selections).error());
+            }
+            // closed by the Cleanup step
+            ctx.luks_mappers.append_range(layout.mounts
+                | std::ranges::views::filter(&StagedMount::luks)
+                | std::ranges::views::transform(&StagedMount::luks_mapper_name));
+            if (layout.btrfs_subvolumes && selections->root.fstype == "btrfs"sv) {
+                selections->btrfs_subvolumes = *layout.btrfs_subvolumes;
+            }
             return record(*std::move(selections));
         },
     });

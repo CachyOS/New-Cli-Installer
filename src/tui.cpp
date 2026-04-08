@@ -14,6 +14,7 @@
 #include "cachyos/config.hpp"
 #include "cachyos/disk.hpp"
 #include "cachyos/packages.hpp"
+#include "cachyos/steps.hpp"
 #include "cachyos/types.hpp"
 #include "cachyos/validation.hpp"
 #include "cachyos/validators.hpp"
@@ -28,7 +29,6 @@
 #include "gucc/kmod.hpp"
 #include "gucc/locale.hpp"
 #include "gucc/memory.hpp"
-#include "gucc/mirrors.hpp"
 #include "gucc/mount_partitions.hpp"
 #include "gucc/mtab.hpp"
 #include "gucc/partition.hpp"
@@ -96,6 +96,18 @@ auto select_uefi_bootloader(std::string_view body) noexcept -> std::optional<Boo
         | std::ranges::views::transform([](BootloaderType type) { return std::string{gucc::bootloader::bootloader_to_string(type)}; })
         | std::ranges::to<std::vector<std::string>>();
     return tui::detail::select_from_menu(entries, body).transform([](std::size_t idx) { return uefi_bootloaders.at(idx); });
+}
+
+auto prompt_password(std::string_view content, std::string_view confirm_content) noexcept -> std::optional<std::string> {
+    auto pass = tui::detail::password_prompt(content, confirm_content);
+    if (!pass) {
+        return std::nullopt;
+    }
+    if (auto valid = cachyos::installer::validate_password(*pass); !valid) {
+        tui::detail::msgbox_widget(fmt::format(FMT_COMPILE("Invalid password: {}"), valid.error()));
+        return std::nullopt;
+    }
+    return pass;
 }
 
 template <auto Field, typename T>
@@ -318,7 +330,7 @@ void set_hw_clock() noexcept {
 
 // Set password for root user
 void set_root_password() noexcept {
-    const auto pass = detail::password_prompt("Enter Root password"sv, "Re-enter Root password"sv);
+    const auto pass = prompt_password("Enter Root password"sv, "Re-enter Root password"sv);
     if (!pass) {
         return;
     }
@@ -355,7 +367,7 @@ void create_new_user() noexcept {
         }
     }
 
-    const auto pass = detail::password_prompt(fmt::format(FMT_COMPILE("Enter password for {}"), *user), "Re-enter the password."sv);
+    const auto pass = prompt_password(fmt::format(FMT_COMPILE("Enter password for {}"), *user), "Re-enter the password."sv);
     if (!pass) {
         return;
     }
@@ -543,7 +555,12 @@ void enable_autologin() {
     if (users.size() != 1) { return; }
     /* clang-format on */
 
-    utils::enable_autologin(dm, users.front());
+#ifdef NDEVENV
+    const cachyos::installer::UserSettings user{.username = users.front(), .autologin = true};
+    if (auto res = cachyos::installer::steps::autologin(user, utils::build_install_context()); !res) {
+        spdlog::error("Failed to enable autologin: {}", res.error());
+    }
+#endif
 }
 
 void tweaks_menu() noexcept {
@@ -1290,12 +1307,6 @@ void configure_mirrorlist() noexcept {
     static constexpr auto mirrorlist_body = "The pacman configuration file can be edited to enable multilib and other repositories."sv;
     detail::menu_loop(mirrorlist_body, {
                                            {"Edit Pacman Configuration", [] { tui::edit_pacman_conf(); return true; }},
-                                           {"Rank mirrors", [] {
-                                                if (auto res = gucc::mirrors::rank_mirrors(); !res) {
-                                                    spdlog::error("{}", gucc::to_string(res.error()));
-                                                }
-                                                return true;
-                                            }},
                                            {"Back", detail::kLeaveMenu},
                                        });
 }

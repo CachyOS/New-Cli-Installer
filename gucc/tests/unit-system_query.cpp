@@ -171,6 +171,11 @@ TEST_CASE("system_query")
             REQUIRE_EQ(insert_partition_number("/dev/sda"sv, 10), "/dev/sda10");
             REQUIRE_EQ(insert_partition_number("/dev/nvme0n1"sv, 10), "/dev/nvme0n1p10"sv);
         }
+        SECTION("mmc partitions")
+        {
+            REQUIRE_EQ(insert_partition_number("/dev/mmcblk0"sv, 1), "/dev/mmcblk0p1"sv);
+            REQUIRE_EQ(insert_partition_number("mmcblk1p2"sv, 3), "mmcblk1p3"sv);
+        }
     }
     SECTION("get_disk_name_from_device test")
     {
@@ -201,6 +206,11 @@ TEST_CASE("system_query")
             CHECK(get_disk_name_from_device("nvme0n1"sv) == "nvme0n1"sv);
             CHECK(get_disk_name_from_device("nvme0n1p1"sv) == "nvme0n1"sv);
             CHECK(get_disk_name_from_device("nvme0n1p2"sv) == "nvme0n1"sv);
+        }
+        SECTION("mmc disks")
+        {
+            CHECK(get_disk_name_from_device("/dev/mmcblk0"sv) == "mmcblk0"sv);
+            CHECK(get_disk_name_from_device("/dev/mmcblk0p2"sv) == "mmcblk0"sv);
         }
         SECTION("virtio disks")
         {
@@ -486,6 +496,21 @@ TEST_CASE("system_query")
                         "rm": true,
                         "ro": false,
                         "tran": "sata"
+                    },
+                    {
+                        "name": "/dev/zram0",
+                        "type": "disk",
+                        "size": 8589934592,
+                        "model": null,
+                        "fstype": "swap",
+                        "label": null,
+                        "uuid": null,
+                        "partuuid": null,
+                        "mountpoints": ["[SWAP]"],
+                        "pttype": null,
+                        "rm": false,
+                        "ro": false,
+                        "tran": null
                     },
                     {
                         "name": "/dev/loop0",

@@ -8,6 +8,7 @@
 // import gucc
 #include "gucc/partition_config.hpp"
 #include "gucc/partitioning.hpp"
+#include "gucc/ranges_utils.hpp"
 #include "gucc/string_utils.hpp"
 #include "gucc/system_query.hpp"
 
@@ -27,10 +28,12 @@ using namespace std::string_view_literals;
 
 namespace {
 
+using cachyos::installer::bootloader_from_name;
 using cachyos::installer::InstallerConfig;
+using cachyos::installer::partition_fs_name;
 using cachyos::installer::PartitionConfig;
 using cachyos::installer::PartitionType;
-using cachyos::installer::partition_fs_name;
+using cachyos::installer::StagedMount;
 
 struct NumberedPartition final {
     std::uint32_t number{};
@@ -78,7 +81,7 @@ void validate_contiguous_numbering(const std::vector<NumberedPartition>& sorted,
     }
 }
 
-[[nodiscard]] auto to_gucc_partition(const InstallerConfig& cfg, const PartitionConfig& part, bool is_ssd) noexcept
+[[nodiscard]] auto to_gucc_partition(const InstallerConfig& cfg, const PartitionConfig& part, gucc::fs::DiskKind disk) noexcept
     -> gucc::fs::Partition {
     const auto fs_name = partition_fs_name(cfg, part);
     const auto fs_type = gucc::fs::string_to_filesystem_type(fs_name);
@@ -88,8 +91,37 @@ void validate_contiguous_numbering(const std::vector<NumberedPartition>& sorted,
         .uuid_str   = {},
         .device     = part.name,
         .size       = part.size,
-        .mount_opts = cfg.mount_opts.value_or(gucc::fs::get_default_mount_opts(fs_type, is_ssd)),
+        .mount_opts = cfg.mount_opts.value_or(gucc::fs::get_default_mount_opts(fs_type, disk)),
     };
+}
+
+// root inherits 'fs_name', mounts without options get the CreateLayout defaults
+[[nodiscard]] auto edit_layout_from_config(const InstallerConfig& cfg, std::string_view root_fs, gucc::fs::DiskKind disk,
+    std::vector<std::string>& errors) noexcept -> cachyos::installer::partition_strategy::EditLayout {
+    auto mounts = cfg.partition_edits->mounts;
+    for (auto& mount : mounts) {
+        if (mount.mountpoint == "/"sv) {
+            if (mount.fstype.empty()) {
+                mount.fstype = std::string{root_fs};
+            } else if (!root_fs.empty() && mount.fstype != root_fs) {
+                errors.push_back(fmt::format(FMT_COMPILE("the '/' mount of 'partition_edits' is '{}', but 'fs_name' is '{}'"), mount.fstype, root_fs));
+            }
+        }
+        if (mount.mount_opts.empty() && !mount.is_esp && !mount.fstype.empty()) {
+            mount.mount_opts = cfg.mount_opts.value_or(gucc::fs::get_default_mount_opts(gucc::fs::string_to_filesystem_type(mount.fstype), disk));
+        }
+    }
+
+    // only GRUB unlocks LUKS itself
+    const auto bootloader = bootloader_from_name(cfg.bootloader);
+    const auto* root      = gucc::utils::find_ptr(mounts, "/"sv, &StagedMount::mountpoint);
+    if (root != nullptr && root->luks && bootloader != gucc::bootloader::BootloaderType::Grub
+        && !std::ranges::contains(mounts, "/boot"sv, &StagedMount::mountpoint)) {
+        errors.push_back(fmt::format(FMT_COMPILE("bootloader '{}' cannot read /boot on the encrypted root"),
+            gucc::bootloader::bootloader_to_string(bootloader)));
+    }
+
+    return {.device = cfg.device.value_or(""s), .ops = cfg.partition_edits->ops, .mounts = std::move(mounts), .btrfs_subvolumes = std::nullopt};
 }
 
 // checks about the partition set as a whole, not a single entry
@@ -153,9 +185,17 @@ auto headless_strategy_from_config(const InstallerConfig& cfg, bool is_efi) noex
 
     const auto root_fs = root_fs_name(cfg);
     const auto is_ssd  = gucc::disk::is_device_ssd(device);
+    const auto disk    = gucc::fs::disk_kind(device, is_ssd);
 
     std::vector<gucc::fs::Partition> converted_parts{};
-    if (cfg.partitions.empty()) {
+    if (cfg.partition_edits) {
+        if (!cfg.partitions.empty()) {
+            errors.emplace_back("'partition_edits' and 'partitions' cannot both be set");
+        }
+        if (cfg.allow_auto_partition) {
+            errors.emplace_back("'partition_edits' and 'allow_auto_partition' cannot both be set");
+        }
+    } else if (cfg.partitions.empty()) {
         if (!cfg.allow_auto_partition) {
             errors.push_back(fmt::format(FMT_COMPILE("'partitions' is empty and 'allow_auto_partition' is not set; refusing to erase '{}' and guess a layout"), device));
         }
@@ -175,8 +215,8 @@ auto headless_strategy_from_config(const InstallerConfig& cfg, bool is_efi) noex
         validate_layout(cfg, numbered, is_efi, errors);
 
         converted_parts = numbered
-            | std::ranges::views::transform([&cfg, is_ssd](const NumberedPartition& entry) {
-                  return to_gucc_partition(cfg, *entry.config, is_ssd);
+            | std::ranges::views::transform([&cfg, disk](const NumberedPartition& entry) {
+                  return to_gucc_partition(cfg, *entry.config, disk);
               })
             | std::ranges::to<std::vector<gucc::fs::Partition>>();
     }
@@ -198,13 +238,21 @@ auto headless_strategy_from_config(const InstallerConfig& cfg, bool is_efi) noex
 
     // zfs special handling
     std::optional<gucc::fs::ZfsSetupConfig> zfs_setup{};
-    if (root_is_zfs) {
+    if (root_is_zfs && cfg.partition_edits) {
+        errors.emplace_back("'partition_edits' cannot set up a zfs root; use 'partitions' or 'allow_auto_partition'");
+    } else if (root_is_zfs) {
+        // Calamares' grub override sets allowZfsEncryption: false
+        if (cfg.zfs_passphrase && bootloader_from_name(cfg.bootloader) == gucc::bootloader::BootloaderType::Grub) {
+            errors.emplace_back("GRUB cannot unlock a natively encrypted zfs root; pick another bootloader or drop 'zfs_passphrase'");
+        }
         zfs_setup = default_zfs_setup(kDefaultZpoolName, cfg.zfs_passphrase);
     } else if (cfg.zfs_passphrase) {
         errors.push_back(fmt::format(FMT_COMPILE("'zfs_passphrase' requires a zfs root filesystem, but root is '{}'"), root_fs));
     }
 
-    if (cfg.luks_passphrase) {
+    if (cfg.luks_passphrase && cfg.partition_edits) {
+        errors.emplace_back("with 'partition_edits', set 'luks_passphrase' on the mount to encrypt");
+    } else if (cfg.luks_passphrase) {
         if (cfg.luks_passphrase->empty()) {
             errors.emplace_back("'luks_passphrase' is empty");
         }
@@ -217,6 +265,18 @@ auto headless_strategy_from_config(const InstallerConfig& cfg, bool is_efi) noex
             errors.push_back(fmt::format(FMT_COMPILE("bootloader '{}' cannot read /boot on the encrypted root"),
                 gucc::bootloader::bootloader_to_string(bootloader)));
         }
+    }
+
+    if (cfg.partition_edits) {
+        // checked against the live table by the Partition step, before the first edit
+        auto layout = edit_layout_from_config(cfg, root_fs, disk, errors);
+        if (!errors.empty()) {
+            return std::unexpected(std::move(errors));
+        }
+        if (root_is_btrfs) {
+            layout.btrfs_subvolumes = std::move(btrfs_subvolumes);
+        }
+        return PartitionStrategy{std::move(layout)};
     }
 
     // only errors block the install

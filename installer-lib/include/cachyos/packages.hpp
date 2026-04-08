@@ -3,6 +3,7 @@
 
 #include "cachyos/export.hpp"
 
+#include "cachyos/package_resolution.hpp"
 #include "cachyos/types.hpp"
 
 #include <expected>     // for expected
@@ -14,16 +15,17 @@ CACHYOS_INSTALLER_EXPORT_BEGIN
 
 namespace cachyos::installer {
 
-/// Installs the base system packages.
+/// The selection every frontend resolves through: platform from server mode or /etc/edition-tag.
+[[nodiscard]] auto package_selection(const InstallContext& ctx, std::string_view locale) noexcept
+    -> PackageSelection;
+
+/// Installs the pacstrap set plus the resolved kernels.
 [[nodiscard]] auto install_base(const InstallContext& ctx) noexcept
     -> std::expected<void, std::string>;
 
-/// Installs the selected desktop environment.
-[[nodiscard]] auto install_desktop(std::string_view desktop, const InstallContext& ctx) noexcept
-    -> std::expected<void, std::string>;
-
-/// Pacstrap phase only.
-[[nodiscard]] auto install_desktop_packages(std::string_view desktop, const InstallContext& ctx) noexcept
+/// Netinstall pass: @p extra with the resolved critical set in one transaction (a failure aborts),
+/// then the optional set minus what the repos lack (a failure only warns).
+[[nodiscard]] auto install_netinstall(std::vector<std::string> extra, std::string_view locale, const InstallContext& ctx) noexcept
     -> std::expected<void, std::string>;
 
 /// Configure plymouth (when installed) and enable desktop systemd services.
@@ -35,10 +37,6 @@ namespace cachyos::installer {
     std::string_view mountpoint, bool hostcache) noexcept
     -> std::expected<void, std::string>;
 
-/// Installs an arbitrary set of packages with netinstall groups into the target system.
-[[nodiscard]] auto install_with_netinstall(std::vector<std::string> packages, const InstallContext& ctx) noexcept
-    -> std::expected<void, std::string>;
-
 /// Removes packages from the target system.
 [[nodiscard]] auto remove_packages(const std::vector<std::string>& packages,
     std::string_view mountpoint) noexcept
@@ -48,9 +46,9 @@ namespace cachyos::installer {
 [[nodiscard]] auto enable_services(const InstallContext& ctx) noexcept
     -> std::expected<void, std::string>;
 
-/// Resolve @ref InstallContext::netinstall_groups
-[[nodiscard]] auto resolve_netinstall_packages(const InstallContext& ctx) noexcept
-    -> std::vector<std::string>;
+/// The server-profiles document @p ctx points at, profiles in `profile_order`.
+[[nodiscard]] auto fetch_server_profiles(const InstallContext& ctx) noexcept
+    -> std::expected<gucc::profile::ServerProfiles, std::string>;
 
 /// Fetch and parse @p ctx.server_profile into context
 [[nodiscard]] auto init_server_profile(InstallContext& ctx) noexcept

@@ -86,11 +86,18 @@ auto string_to_filesystem_type(std::string_view fs_name) noexcept -> FilesystemT
 /// @return Vector of available mount options
 auto get_available_mount_opts(FilesystemType fs_type) noexcept -> std::vector<MountOption>;
 
-/// @brief Get default mount options for a filesystem type based on device type
-/// @param fs_type The filesystem type
-/// @param is_ssd Whether the target device is an SSD
-/// @return Comma-separated string of default mount options
-auto get_default_mount_opts(FilesystemType fs_type, bool is_ssd) noexcept -> std::string;
+/// Storage class picking the defaults, as Calamares mount.conf hdd/ssd/nvmeOptions.
+enum class DiskKind : std::uint8_t {
+    Hdd,
+    Ssd,
+    Nvme,
+};
+
+/// NVMe by kernel device name (/dev/nvme*), otherwise by @p is_ssd.
+auto disk_kind(std::string_view device, bool is_ssd) noexcept -> DiskKind;
+
+/// Comma-separated default mount options; btrfs uses zstd:1 on NVMe only.
+auto get_default_mount_opts(FilesystemType fs_type, DiskKind disk) noexcept -> std::string;
 
 /// @brief Get the mkfs command for a filesystem type
 /// @param fs_type The filesystem type

@@ -214,13 +214,20 @@ TEST_CASE("partitioning_gen")
             const auto& opts = gucc::fs::get_available_mount_opts(gucc::fs::FilesystemType::Ext4);
             REQUIRE_FALSE(opts.empty());
         }
-        SECTION("default mount opts SSD vs HDD")
+        SECTION("btrfs zstd:1 only on nvme")
         {
-            const auto& ssd_opts = gucc::fs::get_default_mount_opts(gucc::fs::FilesystemType::Btrfs, true);
-            const auto& hdd_opts = gucc::fs::get_default_mount_opts(gucc::fs::FilesystemType::Btrfs, false);
-            REQUIRE(ssd_opts.contains("zstd:1"));
-            REQUIRE(hdd_opts.contains("zstd"));
-            REQUIRE_FALSE(hdd_opts.contains("zstd:1"));
+            using gucc::fs::DiskKind;
+            REQUIRE_EQ(gucc::fs::get_default_mount_opts(gucc::fs::FilesystemType::Btrfs, DiskKind::Nvme), "defaults,noatime,compress=zstd:1"sv);
+            REQUIRE_EQ(gucc::fs::get_default_mount_opts(gucc::fs::FilesystemType::Btrfs, DiskKind::Ssd), "defaults,noatime,compress=zstd"sv);
+            REQUIRE_EQ(gucc::fs::get_default_mount_opts(gucc::fs::FilesystemType::Btrfs, DiskKind::Hdd), "defaults,noatime,compress=zstd"sv);
+            REQUIRE_EQ(gucc::fs::get_default_mount_opts(gucc::fs::FilesystemType::Ext4, DiskKind::Nvme), "defaults,noatime"sv);
+        }
+        SECTION("disk kind")
+        {
+            using gucc::fs::DiskKind;
+            REQUIRE_EQ(gucc::fs::disk_kind("/dev/nvme0n1"sv, true), DiskKind::Nvme);
+            REQUIRE_EQ(gucc::fs::disk_kind("/dev/sda"sv, true), DiskKind::Ssd);
+            REQUIRE_EQ(gucc::fs::disk_kind("/dev/sda"sv, false), DiskKind::Hdd);
         }
         SECTION("mkfs commands")
         {
@@ -270,6 +277,16 @@ TEST_CASE("partitioning_gen")
             REQUIRE_EQ(partitions[0].fstype, "btrfs"sv);
             REQUIRE_EQ(partitions[0].mountpoint, "/"sv);
             REQUIRE(partitions[0].mount_opts.contains("compress=zstd"sv));
+        }
+        SECTION("sata ssd btrfs gets plain zstd")
+        {
+            gucc::fs::DefaultPartitionSchemaConfig config{
+                .root_fs_type = gucc::fs::FilesystemType::Btrfs,
+                .is_ssd = true,
+            };
+            const auto& partitions = gucc::disk::generate_partition_schema_from_config("/dev/sda"sv, config, false);
+            REQUIRE_EQ(partitions.size(), 1);
+            REQUIRE_EQ(partitions[0].mount_opts, "defaults,noatime,compress=zstd"sv);
         }
         SECTION("default uefi config")
         {

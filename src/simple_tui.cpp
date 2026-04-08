@@ -1,47 +1,30 @@
 #include "simple_tui.hpp"
-#include "disk.hpp"
 #include "install_observers.hpp"
 #include "installer_data.hpp"
 #include "installer_state.hpp"
-#include "utils.hpp"
 #include "widgets.hpp"
 
 // instlib
+#include "cachyos/headless_plan.hpp"
 #include "cachyos/installer_config.hpp"
 #include "cachyos/logging.hpp"
-#include "cachyos/orchestrator.hpp"
+#include "cachyos/run_from_config.hpp"
 #include "cachyos/session.hpp"
-#include "cachyos/system.hpp"
-#include "cachyos/types.hpp"
 #include "cachyos/validators.hpp"
 
 // import gucc
-#include "gucc/block_devices.hpp"
 #include "gucc/bootloader.hpp"
-#include "gucc/btrfs.hpp"
-#include "gucc/btrfs_query.hpp"
-#include "gucc/chwd.hpp"
-#include "gucc/io_utils.hpp"
 #include "gucc/locale.hpp"
-#include "gucc/mount_partitions.hpp"
-#include "gucc/partition_config.hpp"
-#include "gucc/partitioning.hpp"
 #include "gucc/process.hpp"
 #include "gucc/ranges_utils.hpp"
 #include "gucc/string_utils.hpp"
-#include "gucc/system_query.hpp"
 #include "gucc/timezone.hpp"
-#include "gucc/zfs.hpp"
 
-#include <cstdlib>      // for setenv
-#include <sys/mount.h>  // for mount
-
-#include <algorithm>   // for copy
-#include <filesystem>  // for exists, is_directory
-#include <fstream>     // for ofstream
-#include <ranges>      // for ranges::*
-#include <string>      // for basic_string
-#include <thread>      // for thread
+#include <optional>  // for optional
+#include <ranges>    // for ranges::*
+#include <string>    // for basic_string
+#include <utility>   // for move
+#include <vector>    // for vector
 
 /* clang-format off */
 #include <ftxui/component/component.hpp>           // for Renderer, Button
@@ -52,246 +35,31 @@
 
 #include <fmt/compile.h>
 #include <fmt/ranges.h>
+#include <spdlog/spdlog.h>
 
 using namespace ftxui;
 using namespace std::string_literals;
 using namespace std::string_view_literals;
 
-#ifdef NDEVENV
-#include "follow_process_log.hpp"
-#endif
-
 namespace {
 
-using cachyos::installer::PartitionConfig;
-using cachyos::installer::PartitionType;
-
-// Structure to hold all user selections
-struct UserSelections {
-    bool server_mode{};
-
-    std::string device;
-    std::string filesystem;
-    gucc::bootloader::BootloaderType bootloader{};
-    std::string hostname;
-    std::string locale;
-    std::string xkbmap;
-    std::string timezone;
-    std::string user_name;
-    std::string user_pass;
-    std::string user_shell;
-    std::string root_pass;
-    std::string kernel;
-    std::string desktop;
-};
+using cachyos::installer::InstallerConfig;
 
 template <class Entries>
 auto entry_at(const Entries& entries, std::int32_t idx) noexcept -> const auto& {
     return entries.at(static_cast<std::size_t>(idx));
 }
 
-// TODO(vnepogodin): that should be common path from instlib/gucc rather than being here
-auto make_partitions_prepared(gucc::bootloader::BootloaderType bootloader, std::string_view root_fs, std::string_view mount_opts_info, const std::vector<PartitionConfig>& ready_parts)
-    -> std::optional<std::vector<gucc::fs::Partition>> {
-    /* clang-format off */
-    if (ready_parts.empty()) { spdlog::error("Invalid use! ready parts empty."); return std::nullopt; }
-    /* clang-format on */
-
-    const auto mountpoint_info = utils::get_mountpoint();
-    // nothing below reformats root/additional partitions
-    const auto block_devices = gucc::disk::list_block_devices().value_or(std::vector<gucc::disk::BlockDevice>{});
-    const auto find_device   = [&block_devices](std::string_view name) { return gucc::disk::find_device_by_name(block_devices, name); };
-
-    // mount and save the schema
-    auto& ctx  = tui::state().inputs.ctx;
-    auto& disk = tui::state().disk;
-
-    std::vector<gucc::fs::Partition> partitions{};
-    const auto mount_and_add = [&](const PartitionConfig& part, std::string_view fstype) {
-        utils::select_filesystem(fstype);
-        utils::mount_partition_headless();
-
-        auto part_struct = utils::attach_luks_info(gucc::fs::Partition{
-            .fstype     = part.fs_name,
-            .mountpoint = part.mountpoint,
-            .uuid_str   = find_device(part.name).transform([](const gucc::disk::BlockDevice& dev) { return dev.uuid; }).value_or(std::string{}),
-            .device     = part.name,
-            .mount_opts = std::string{mount_opts_info},
-        });
-        utils::dump_partition_to_log(part_struct);
-        partitions.emplace_back(std::move(part_struct));
-    };
-
-    for (const auto& part : ready_parts) {
-        spdlog::debug("\n========\npart name := '{}'\npart mountpoint := '{}'\npart size := '{}'\npart fs := '{}'\npart type := '{}'\n========\n",
-            part.name, part.mountpoint, part.size, part.fs_name, cachyos::installer::partition_type_to_string(part.type));
-
-        switch (part.type) {
-        case PartitionType::Boot:
-            ctx.uefi_mount = part.mountpoint;
-            utils::make_esp_headless(partitions, part.name, bootloader, true, part.mountpoint);
-            utils::get_cryptroot();
-            utils::get_cryptboot();
-            spdlog::info("boot partition: name={}", part.name);
-            break;
-        case PartitionType::Root: {
-            disk.partition = part.name;
-            disk.mount     = part.mountpoint;
-            spdlog::info("root partition: {}", part.name);
-            mount_and_add(part, root_fs);
-
-            if (root_fs != "btrfs"sv) {
-                break;
-            }
-            // pre-existing subvolumes are mounted as they are
-            const auto& mount_dir = gucc::utils::target_path(mountpoint_info, part.mountpoint);
-            if (!gucc::fs::list_btrfs_subvolumes_detailed(mount_dir, ""sv).empty()) {
-                if (!utils::mount_existing_subvols(partitions)) {
-                    spdlog::error("Failed to mount existing btrfs subvolumes");
-                }
-                break;
-            }
-            auto btrfs_subvols = disk.btrfs_subvolumes;
-            if (btrfs_subvols.empty() && disk.use_default_subvolumes) {
-                btrfs_subvols = utils::default_btrfs_subvolumes();
-            }
-            if (btrfs_subvols.empty()) {
-                break;
-            }
-#ifdef NDEVENV
-            if (!gucc::fs::btrfs_create_subvols(btrfs_subvols, part.name, mountpoint_info, mount_opts_info)) {
-                spdlog::error("Failed to create subvolumes automatically");
-            }
-#endif
-            if (!gucc::fs::btrfs_append_subvolumes(partitions, btrfs_subvols)) {
-                spdlog::error("Failed to append btrfs subvolumes into partition scheme");
-            }
-            break;
-        }
-        case PartitionType::Additional:
-            disk.mount     = part.mountpoint;
-            disk.partition = part.name;
-            spdlog::info("additional partition: {}", part.name);
-            mount_and_add(part, part.fs_name);
-
-            // TODO(vnepogodin): these should also be handled by GUCC directly,
-            // there is no reason to have the logic in frontend code
-
-            // 0 = no separate boot, 1 = separate non-lvm boot, 2 = separate lvm boot
-            if (part.mountpoint == "/boot"sv) {
-                const auto boot_dev     = find_device(part.name);
-                ctx.crypto.lvm_sep_boot = (boot_dev && boot_dev->type == "lvm"sv) ? 2 : 1;
-            }
-            break;
-        }
+// everything run_from_config would refuse, so the wizard shows it before starting
+auto config_problems(const InstallerConfig& config, bool is_efi) noexcept -> std::vector<std::string> {
+    std::vector<std::string> problems{};
+    if (auto valid = cachyos::installer::validate_headless_config(config); !valid) {
+        problems = std::move(valid).error();
     }
-
-    utils::dump_partitions_to_log(partitions);
-    spdlog::info("{}\n", gucc::disk::preview_partition_schema(partitions, ctx.device, ctx.is_uefi()));
-    return partitions;
-}
-
-void apply_user_selections(const UserSelections& selections, const std::vector<PartitionConfig>& ready_parts) noexcept {
-    const auto mountpoint = utils::get_mountpoint();
-    const auto& st        = tui::state();
-
-    // Prepare disk partitions
-    utils::umount_partitions();
-
-    auto partitions = make_partitions_prepared(selections.bootloader, selections.filesystem, st.disk.mount_opts, ready_parts);
-    if (!partitions) {
-        utils::umount_partitions();
-        return;
+    if (auto strategy = cachyos::installer::headless_strategy_from_config(config, is_efi); !strategy) {
+        problems.append_range(std::move(strategy).error());
     }
-
-    const auto sysinfo = cachyos::installer::detect_system();
-    if (!sysinfo) {
-        spdlog::error("detect_system failed: {}", sysinfo.error());
-        utils::umount_partitions();
-        return;
-    }
-
-    cachyos::installer::InstallContext ctx{};
-    ctx.system_mode           = sysinfo->system_mode;
-    ctx.mountpoint            = mountpoint;
-    ctx.hostcache             = st.inputs.ctx.hostcache;
-    ctx.bootloader            = selections.bootloader;
-    ctx.kernel                = selections.kernel;
-    ctx.desktop               = selections.desktop;
-    ctx.filesystem_name       = selections.filesystem;
-    ctx.keymap                = selections.xkbmap;
-    ctx.server_mode           = selections.server_mode;
-    ctx.install_chwd_profiles = !selections.server_mode;
-
-    // TODO(vnepogodin): that should be part of regular lib code rather than specific to simple tui,
-    // which should just have the partition schema that it supplies to the lib
-    ctx.strategy         = cachyos::installer::partition_strategy::UseExisting{};
-    ctx.partition_schema = std::move(*partitions);
-
-    cachyos::installer::SystemSettings sys{};
-    sys.hostname = selections.hostname;
-    sys.locale   = selections.locale;
-    sys.xkbmap   = selections.xkbmap;
-    // Most base X11 layouts (us, de, fr, ...) are valid vconsole names too.
-    sys.keymap   = selections.xkbmap;
-    sys.timezone = selections.timezone;
-    sys.hw_clock = cachyos::installer::SystemSettings::HwClock::UTC;
-
-    cachyos::installer::UserSettings user{};
-    user.username = selections.user_name;
-    user.password = selections.user_pass;
-    user.shell    = selections.user_shell;
-
-    cachyos::installer::InstallSession session{gucc::utils::default_runner()};
-    tui::detail::ScriptStdoutObserver script_output;
-    const auto output_handle = session.add_observer(script_output);
-
-    const auto result = cachyos::installer::run(ctx, sys, user, selections.root_pass, session);
-    if (!result.success) {
-        for (const auto& err : result.errors) {
-            spdlog::error("install: {}", err);
-        }
-    }
-    for (const auto& warn : result.warnings) {
-        spdlog::warn("install: {}", warn);
-    }
-
-    // Post-install script
-    if (!st.post_install.empty()) {
-        spdlog::info("Running post-install script...");
-        if (!gucc::utils::exec_checked(st.post_install)) {
-            spdlog::error("post-install script failed: {}", st.post_install);
-        }
-    }
-
-    // The orchestrators steps already validate the install,
-    // copy the log into the target, and unmount partitions.
-
-    // Print completion summary
-    fmt::print("\n");
-    fmt::print("┌{0:─^{5}}┐\n"
-               "│{1: ^{5}}│\n"
-               "│{2: ^{5}}│\n"
-               "│{3: ^{5}}│\n"
-               "│{4: ^{5}}│\n"
-               "└{0:─^{5}}┘\n",
-        "",
-        fmt::format(FMT_COMPILE("Mountpoint: {}"), mountpoint),
-        fmt::format(FMT_COMPILE("Your device: {}"), selections.device),
-        fmt::format(FMT_COMPILE("Filesystem: {}"), selections.filesystem),
-        fmt::format(FMT_COMPILE("Filesystem opts: {}"), st.disk.mount_opts), 80);
-
-    fmt::print("┌{0:─^{4}}┐\n"
-               "│{1: ^{4}}│\n"
-               "│{2: ^{4}}│\n"
-               "│{3: ^{4}}│\n"
-               "└{0:─^{4}}┘\n",
-        "",
-        fmt::format(FMT_COMPILE("Kernel: {}"), selections.kernel),
-        fmt::format(FMT_COMPILE("Desktop: {}"), (!selections.server_mode) ? selections.desktop : "---"),
-        fmt::format(FMT_COMPILE("Bootloader: {}"), gucc::bootloader::bootloader_to_string(selections.bootloader)), 80);
-
-    fmt::print("\nInstallation complete!\n");
+    return problems;
 }
 
 // Step names for the wizard progress indicator
@@ -311,8 +79,8 @@ constexpr std::array step_names{
 };
 constexpr std::int32_t total_steps = static_cast<std::int32_t>(step_names.size());
 
-// Run the interactive wizard and return user selections (or nullopt if cancelled)
-auto run_wizard() noexcept -> std::optional<UserSelections> {
+// the confirmed config, nullopt if cancelled
+auto run_wizard(const InstallerConfig& base) noexcept -> std::optional<InstallerConfig> {
     // Pre-load data sources
     auto device_list = installer::data::get_device_list();
 
@@ -331,19 +99,19 @@ auto run_wizard() noexcept -> std::optional<UserSelections> {
     auto desktop_list = installer::data::to_vec(installer::data::available_desktops);
     auto shell_list   = installer::data::to_vec(installer::data::available_shells);
 
-    const bool server_mode = tui::state().inputs.ctx.server_mode;
+    const bool server_mode = base.server_mode;
+    const bool is_efi      = tui::state().inputs.ctx.is_uefi();
 
     // Wizard state
     std::int32_t current_step{0};
-    bool cancelled{false};
-    bool confirmed{false};
+    std::optional<InstallerConfig> confirmed;
     std::string error_msg;
 
     // Selection state for each step
     std::int32_t sel_device{0};
     std::int32_t sel_bootloader{0};
-    std::int32_t sel_filesystem{1};
-    std::string inp_hostname{"cachyos"};
+    std::int32_t sel_filesystem{0};
+    std::string inp_hostname{base.hostname.value_or("cachyos")};
     std::int32_t sel_locale{0};
     std::int32_t sel_keymap{0};
     std::int32_t sel_tz_region{0};
@@ -361,8 +129,10 @@ auto run_wizard() noexcept -> std::optional<UserSelections> {
     const auto index_of = [](const std::vector<std::string>& list, auto&& pred) {
         return static_cast<std::int32_t>(gucc::utils::index_if(list, pred).value_or(0));
     };
-    sel_locale = index_of(locale_list, [](std::string_view locale) { return locale.contains("en_US.UTF-8"sv); });
-    sel_keymap = index_of(keymap_list, [](std::string_view keymap) { return keymap == "us"sv; });
+    const auto preset_locale = base.locale.value_or("en_US.UTF-8");
+    const auto preset_keymap = base.xkbmap.value_or("us");
+    sel_locale               = index_of(locale_list, [&](std::string_view locale) { return locale.contains(preset_locale); });
+    sel_keymap               = index_of(keymap_list, [&](std::string_view keymap) { return keymap == preset_keymap; });
 
     // Timezone zone list (depends on selected region)
     std::vector<std::string> tz_zones;
@@ -387,8 +157,8 @@ auto run_wizard() noexcept -> std::optional<UserSelections> {
             }
             break;
         case 7:  // Root Password
-            if (inp_root_pass.empty()) {
-                error_msg = "Root password cannot be empty!";
+            if (auto valid = cachyos::installer::validate_password(inp_root_pass); !valid) {
+                error_msg = fmt::format(FMT_COMPILE("Root {}"), valid.error());
                 return false;
             }
             if (inp_root_pass != inp_root_pass_confirm) {
@@ -401,8 +171,8 @@ auto run_wizard() noexcept -> std::optional<UserSelections> {
                 error_msg = valid.error();
                 return false;
             }
-            if (inp_user_pass.empty()) {
-                error_msg = "User password cannot be empty!";
+            if (auto valid = cachyos::installer::validate_password(inp_user_pass); !valid) {
+                error_msg = fmt::format(FMT_COMPILE("User {}"), valid.error());
                 return false;
             }
             if (inp_user_pass != inp_user_pass_confirm) {
@@ -430,16 +200,7 @@ auto run_wizard() noexcept -> std::optional<UserSelections> {
             --current_step;
         }
     };
-    auto go_cancel = [&] {
-        cancelled = true;
-        screen.ExitLoopClosure()();
-    };
-    auto go_confirm = [&] {
-        if (!validate_current_step())
-            return;
-        confirmed = true;
-        screen.ExitLoopClosure()();
-    };
+    const auto go_cancel = [&] { screen.ExitLoopClosure()(); };
 
     // Menu option with Enter advancing to next step
     auto menu_on_enter    = [&] { go_next(); };
@@ -625,6 +386,33 @@ auto run_wizard() noexcept -> std::optional<UserSelections> {
         return entry_at(desktop_list, sel_desktop);
     };
 
+    const auto go_confirm = [&] {
+        if (!validate_current_step()) {
+            return;
+        }
+        auto cfg       = base;
+        cfg.device     = get_selected_device();
+        cfg.fs_name    = get_selected_filesystem();
+        cfg.bootloader = std::string{gucc::bootloader::bootloader_to_string(get_selected_bootloader())};
+        cfg.hostname   = inp_hostname;
+        cfg.locale     = get_selected_locale();
+        cfg.xkbmap     = get_selected_keymap();
+        cfg.timezone   = get_selected_timezone();
+        cfg.root_pass  = inp_root_pass;
+        cfg.user_name  = inp_user_name;
+        cfg.user_pass  = inp_user_pass;
+        cfg.user_shell = entry_at(shell_list, sel_user_shell);
+        cfg.kernel     = get_selected_kernel();
+        cfg.desktop    = entry_at(desktop_list, sel_desktop);
+        cfg            = tui::simple_install_config(std::move(cfg));
+        if (const auto problems = config_problems(cfg, is_efi); !problems.empty()) {
+            error_msg = gucc::utils::join(problems);
+            return;
+        }
+        confirmed = std::move(cfg);
+        screen.ExitLoopClosure()();
+    };
+
     // Step 12: Summary
     auto summary_renderer = Renderer([&] {
         Elements lines;
@@ -633,6 +421,7 @@ auto run_wizard() noexcept -> std::optional<UserSelections> {
         lines.push_back(hbox({text("Device:      ") | bold, text(get_selected_device())}));
         lines.push_back(hbox({text("Bootloader:  ") | bold, text(std::string{gucc::bootloader::bootloader_to_string(get_selected_bootloader())})}));
         lines.push_back(hbox({text("Filesystem:  ") | bold, text(get_selected_filesystem())}));
+        lines.push_back(hbox({text("Layout:      ") | bold, text(base.partitions.empty() ? "erase the whole device"s : fmt::format(FMT_COMPILE("{} partitions from config"), base.partitions.size()))}));
         lines.push_back(hbox({text("Hostname:    ") | bold, text(inp_hostname)}));
         lines.push_back(hbox({text("Locale:      ") | bold, text(get_selected_locale())}));
         lines.push_back(hbox({text("Keyboard:    ") | bold, text(get_selected_keymap())}));
@@ -729,7 +518,7 @@ auto run_wizard() noexcept -> std::optional<UserSelections> {
         // Error message
         if (!error_msg.empty()) {
             content.push_back(separator());
-            content.push_back(text(error_msg) | color(Color::Red) | bold | center);
+            content.push_back(tui::detail::multiline_text(error_msg) | color(Color::Red) | bold | center);
         }
 
         content.push_back(separator());
@@ -740,78 +529,52 @@ auto run_wizard() noexcept -> std::optional<UserSelections> {
 
     screen.Loop(main_renderer);
 
-    if (cancelled || !confirmed) {
-        return std::nullopt;
-    }
-
-    // Build UserSelections from wizard state
-    UserSelections sel{};
-    sel.device      = get_selected_device();
-    sel.bootloader  = get_selected_bootloader();
-    sel.filesystem  = get_selected_filesystem();
-    sel.hostname    = inp_hostname;
-    sel.locale      = get_selected_locale();
-    sel.xkbmap      = get_selected_keymap();
-    sel.timezone    = get_selected_timezone();
-    sel.root_pass   = inp_root_pass;
-    sel.user_name   = inp_user_name;
-    sel.user_pass   = inp_user_pass;
-    sel.user_shell  = entry_at(shell_list, sel_user_shell);
-    sel.kernel      = get_selected_kernel();
-    sel.desktop     = (server_mode) ? "" : get_selected_desktop();
-    sel.server_mode = server_mode;
-    return sel;
-}
-
-auto prepare_disk_state(const UserSelections& selections) noexcept -> std::vector<PartitionConfig> {
-    auto& st                      = tui::state();
-    st.inputs.ctx.device          = selections.device;
-    st.inputs.ctx.filesystem_name = selections.filesystem;
-    st.bootloader                 = selections.bootloader;
-
-    // configured layout names partitions that already exist
-    if (!st.disk.ready_partitions.empty()) {
-        utils::refresh_partition_list();
-        return st.disk.ready_partitions;
-    }
-
-    const auto auto_partitions = utils::auto_partition();
-    utils::refresh_partition_list();
-    if (auto_partitions.empty()) {
-        utils::select_filesystem(selections.filesystem);
-        return {};
-    }
-
-    st.inputs.ctx.partition_schema = auto_partitions;
-    spdlog::info("Auto-partition schema stored with {} entries", auto_partitions.size());
-
-    const auto type_of = [](const gucc::fs::Partition& part) {
-        if (part.mountpoint == "/boot"sv || part.mountpoint == "/boot/efi"sv) {
-            return PartitionType::Boot;
-        }
-        return part.is_root() ? PartitionType::Root : PartitionType::Additional;
-    };
-    const auto to_ready_part = [&type_of](const gucc::fs::Partition& part) {
-        return PartitionConfig{.name = part.device, .mountpoint = part.mountpoint, .size = part.size, .fs_name = part.fstype, .type = type_of(part)};
-    };
-    return auto_partitions | std::ranges::views::transform(to_ready_part) | std::ranges::to<std::vector<PartitionConfig>>();
+    return confirmed;
 }
 
 }  // namespace
 
 namespace tui {
 
+auto run_install(const InstallerConfig& config) noexcept -> bool {
+    cachyos::installer::logging::attach_stdout_sink();
+
+    cachyos::installer::InstallSession session{gucc::utils::default_runner()};
+    detail::ScriptStdoutObserver script_output;
+    const auto output_handle = session.add_observer(script_output);
+
+    const auto result = cachyos::installer::run_from_config(config, session);
+    for (const auto& warn : result.warnings) {
+        spdlog::warn("install warning: {}", warn);
+    }
+    for (const auto& err : result.errors) {
+        spdlog::error("install error: {}", err);
+    }
+    return result.success;
+}
+
+auto simple_install_config(InstallerConfig config) noexcept -> InstallerConfig {
+    // the confirmed wizard is the unattended go-ahead
+    config.headless_mode = true;
+    // only consulted without a layout from config
+    config.allow_auto_partition = true;
+    if (!config.hw_clock) {
+        config.hw_clock = "utc";
+    }
+    if (config.server_profile) {
+        config.desktop.reset();
+    }
+    return config;
+}
+
 void menu_simple() noexcept {
     tui::state().plain_progress = true;
 
-    const auto selections = run_wizard();
-    if (!selections) {
+    const auto config = run_wizard(tui::state().config);
+    if (!config) {
         return;
     }
-
-    cachyos::installer::logging::attach_stdout_sink();
-    const auto ready_parts = prepare_disk_state(*selections);
-    apply_user_selections(*selections, ready_parts);
+    fmt::print(FMT_COMPILE("\nInstallation {}\n"), run_install(*config) ? "complete!"sv : "failed, see the log."sv);
 }
 
 }  // namespace tui

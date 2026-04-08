@@ -1,5 +1,7 @@
 #include "doctest_compatibility.h"
 
+#include "gucc/keyboard.hpp"
+#include "gucc/locale.hpp"
 #include "gucc/logger.hpp"
 
 #include "cachyos/installer_config.hpp"
@@ -39,9 +41,9 @@ auto valid_server_config() -> InstallerConfig {
     cfg.xkbmap               = "us"s;
     cfg.timezone             = "UTC"s;
     cfg.user_name            = "admin"s;
-    cfg.user_pass            = "x"s;
+    cfg.user_pass            = "xxxx"s;
     cfg.user_shell           = "/bin/bash"s;
-    cfg.root_pass            = "y"s;
+    cfg.root_pass            = "yyyy"s;
     cfg.kernel               = "linux-cachyos-server"s;
     cfg.bootloader           = "systemd-boot"s;
     cfg.server_profile       = "web"s;
@@ -137,8 +139,8 @@ TEST_CASE("config parsing")
             "device": "/dev/sda",
             "fs_name": "btrfs",
             "user_name": "admin",
-            "user_pass": "x",
-            "root_pass": "y",
+            "user_pass": "xxxx",
+            "root_pass": "yyyy",
             "desktop": "kde"
         })"sv);
         REQUIRE(cfg.has_value());
@@ -160,8 +162,8 @@ TEST_CASE("config parsing")
             "device": "/dev/sda",
             "fs_name": "btrfs",
             "user_name": "admin",
-            "user_pass": "x",
-            "root_pass": "y",
+            "user_pass": "xxxx",
+            "root_pass": "yyyy",
             "server_profile": "minimal",
             "ssh_authorized_keys": ["ssh-ed25519 AAAA test"]
         })"sv);
@@ -206,6 +208,33 @@ TEST_CASE("config parsing")
         CHECK(bare->os_prober);
         CHECK(bare->user_groups.empty());
         CHECK(bare->netinstall_groups.empty());
+    }
+    SECTION("locale, keyboard and full name")
+    {
+        auto cfg = parse_installer_config(R"({
+            "menus": 1,
+            "locale": "en_US.UTF-8",
+            "formats_locale": "de_DE.UTF-8",
+            "xkbmap": "de",
+            "xkb_model": "pc105",
+            "xkb_variant": "nodeadkeys",
+            "user_name": "jane",
+            "user_full_name": "Jane Doe"
+        })"sv);
+        REQUIRE(cfg.has_value());
+        const auto inputs = cachyos::installer::installer_config_inputs(*cfg);
+        CHECK_EQ(inputs.sys.locale, "en_US.UTF-8");
+        CHECK_EQ(inputs.sys.formats_locale, "de_DE.UTF-8");
+        CHECK_EQ(inputs.sys.xkb_model, "pc105");
+        CHECK_EQ(inputs.sys.xkb_variant, "nodeadkeys");
+        CHECK_EQ(inputs.user.full_name, "Jane Doe");
+
+        CHECK_FALSE(parse_installer_config(R"({ "menus": 1, "user_full_name": 7 })"sv).has_value());
+
+        const auto bare = cachyos::installer::installer_config_inputs(*parse_installer_config(R"({ "menus": 1 })"sv));
+        CHECK(bare.sys.formats_locale.empty());
+        CHECK(bare.sys.xkb_variant.empty());
+        CHECK(bare.user.full_name.empty());
     }
     SECTION("examples")
     {
@@ -334,6 +363,45 @@ TEST_CASE("config parsing")
             CHECK(mentions(result.error(), "ssh_authorized_keys"));
             CHECK(mentions(result.error(), "'hostname'"));
             CHECK(mentions(result.error(), "'user_name'"));
+        }
+        SECTION("short passwords")
+        {
+            auto cfg      = valid_server_config();
+            cfg.user_pass = "abc"s;
+            cfg.root_pass = ""s;
+            auto result   = validate_headless_config(cfg);
+            REQUIRE(!result.has_value());
+            CHECK_EQ(result.error().size(), 2);
+            CHECK(mentions(result.error(), "'user_pass'"));
+            CHECK(mentions(result.error(), "'root_pass'"));
+        }
+        SECTION("full name with a colon")
+        {
+            auto cfg           = valid_server_config();
+            cfg.user_full_name = "Doe: Jane"s;
+            auto result        = validate_headless_config(cfg);
+            REQUIRE(!result.has_value());
+            CHECK(mentions(result.error(), "'user_full_name'"));
+        }
+        SECTION("keyboard and formats listed by the live system")
+        {
+            auto cfg           = valid_server_config();
+            cfg.xkb_model      = "no-such-model"s;
+            cfg.xkb_variant    = "nodeadkeys"s;
+            cfg.formats_locale = "xx_XX.UTF-8"s;
+            auto result        = validate_headless_config(cfg);
+            // nothing to check against without xkeyboard-config / locale.gen
+            const bool has_rules   = !gucc::keyboard::get_xkb_rules().models.empty();
+            const bool has_locales = !gucc::locale::get_possible_locales().empty();
+            REQUIRE_EQ(result.has_value(), !has_rules && !has_locales);
+            if (has_rules) {
+                CHECK(mentions(result.error(), "'xkb_model'"));
+                // nodeadkeys belongs to de, not us
+                CHECK(mentions(result.error(), "'xkb_variant'"));
+            }
+            if (has_locales) {
+                CHECK(mentions(result.error(), "'formats_locale'"));
+            }
         }
     }
 }

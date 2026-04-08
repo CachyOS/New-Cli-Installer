@@ -30,10 +30,6 @@ namespace cachyos::installer {
 [[nodiscard]] auto boot_encrypted_setting(std::string_view mountpoint, std::string_view uefi_mount, bool is_luks) noexcept
     -> std::expected<bool, std::string>;
 
-/// Sets up a LUKS keyfile for automatic unlock.
-[[nodiscard]] auto setup_luks_keyfile(std::string_view mountpoint) noexcept
-    -> std::expected<void, std::string>;
-
 }  // namespace cachyos::installer
 
 CACHYOS_INSTALLER_EXPORT_END

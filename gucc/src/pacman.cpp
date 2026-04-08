@@ -1,7 +1,9 @@
 #include "gucc/pacman.hpp"
 #include "gucc/io_utils.hpp"
+#include "gucc/string_utils.hpp"
 
 #include <array>    // for array
+#include <ranges>   // for ranges::to
 #include <string>   // for string
 #include <utility>  // for move
 #include <vector>   // for vector
@@ -45,6 +47,17 @@ auto ensure_installed(std::string_view pkg) noexcept -> Result<void> {
     }
     const std::array pkgs{std::string{pkg}};
     return install(pkgs);
+}
+
+auto sync_packages(std::string_view root) noexcept -> std::optional<std::vector<std::string>> {
+    // dry runs print nothing, an empty list would skip every package
+    return utils::arch_chroot_output("/usr/bin/pacman -Slq"sv, root)
+        .transform([](const std::string& output) {
+            return utils::make_split_view(output) | std::ranges::to<std::vector<std::string>>();
+        })
+        .and_then([](std::vector<std::string>&& names) {
+            return names.empty() ? std::nullopt : std::make_optional(std::move(names));
+        });
 }
 
 auto remove(std::span<const std::string> pkgs, std::string_view root) noexcept -> Result<void> {

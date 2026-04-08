@@ -1,7 +1,7 @@
 #include "gucc/package_profiles.hpp"
 #include "detail/toml.hpp"
 
-#include <algorithm>  // for contains
+#include <algorithm>  // for contains, any_of
 #include <ranges>     // for ranges::*
 #include <sstream>    // for ostringstream
 
@@ -95,38 +95,40 @@ inline void parse_toml_array(const toml::array* arr, std::vector<std::string>& v
     }
 }
 
-void parse_desktop_table(const toml::table* desktop_table, std::vector<gucc::profile::DesktopProfile>& out) noexcept {
-    if (desktop_table == nullptr) {
-        return;
-    }
-    for (auto&& [key, value] : *desktop_table) {
-        const auto* value_table = value.as_table();
-        if (value_table == nullptr) {
+// subgroups inherit `selected`/`critical` unless set explicitly, as Calamares PackageTreeItem does
+gucc::profile::NetinstallGroup parse_netinstall_group(const toml::table& tbl, const gucc::profile::NetinstallGroup* parent) noexcept {
+    gucc::profile::NetinstallGroup group{};
+    group.name         = std::string{tbl["name"].value_or(""sv)};
+    group.description  = std::string{tbl["description"].value_or(""sv)};
+    group.icon         = std::string{tbl["icon"].value_or(""sv)};
+    group.platform     = std::string{tbl["platform"].value_or("any"sv)};
+    group.desktop      = std::string{tbl["desktop"].value_or(""sv)};
+    group.selected     = tbl["selected"].value_or(parent != nullptr && parent->selected);
+    group.hidden       = tbl["hidden"].value_or(false);
+    group.critical     = tbl["critical"].value_or(parent != nullptr && parent->critical);
+    group.immutable    = tbl["immutable"].value_or(false);
+    group.noncheckable = tbl["noncheckable"].value_or(false);
+    group.expanded     = tbl["expanded"].value_or(false);
+    group.is_bundle    = tbl["bundle"].value_or(false);
+    group.kernels      = tbl["kernels"].value_or(false);
+
+    // toml keys `description[de]`, quoted
+    static constexpr auto kPrefix = "description["sv;
+    for (const auto& [key, value] : tbl) {
+        const std::string_view key_str{key};
+        if (!key_str.starts_with(kPrefix) || !key_str.ends_with(']')) {
             continue;
         }
-        std::vector<std::string> packages{};
-        parse_toml_array((*value_table)["packages"].as_array(), packages);
-        out.emplace_back(gucc::profile::DesktopProfile{.profile_name = std::string{std::string_view{key}}, .packages = std::move(packages)});
+        if (const auto text = value.value<std::string_view>(); text) {
+            group.descriptions.emplace_back(key_str.substr(kPrefix.size(), key_str.size() - kPrefix.size() - 1), *text);
+        }
     }
-}
 
-gucc::profile::NetinstallGroup parse_netinstall_group(const toml::table& tbl) noexcept {
-    gucc::profile::NetinstallGroup group{};
-    group.name        = std::string{tbl["name"].value_or(""sv)};
-    group.description = std::string{tbl["description"].value_or(""sv)};
-    group.icon        = std::string{tbl["icon"].value_or(""sv)};
-    group.selected    = tbl["selected"].value_or(false);
-    group.hidden      = tbl["hidden"].value_or(false);
-    group.critical    = tbl["critical"].value_or(false);
-    group.is_bundle   = tbl["bundle"].value_or(false);
-
-    if (const auto* pkgs = tbl["packages"].as_array(); pkgs != nullptr) {
-        parse_toml_array(pkgs, group.packages);
-    }
+    parse_toml_array(tbl["packages"].as_array(), group.packages);
     if (const auto* subs = tbl["subgroup"].as_array(); subs != nullptr) {
         for (const auto& node_el : *subs) {
             if (const auto* sub_tbl = node_el.as_table(); sub_tbl != nullptr) {
-                group.subgroups.emplace_back(parse_netinstall_group(*sub_tbl));
+                group.subgroups.emplace_back(parse_netinstall_group(*sub_tbl, &group));
             }
         }
     }
@@ -170,16 +172,9 @@ auto parse_toml(std::string_view content, std::string_view what) noexcept -> std
 auto base_profiles_from(const toml::table& netprof_table) noexcept -> gucc::profile::BaseProfiles {
     gucc::profile::BaseProfiles base_profiles{};
     parse_toml_array(netprof_table["base-packages"]["packages"].as_array(), base_profiles.base_packages);
-    parse_toml_array(netprof_table["base-packages"]["desktop"]["packages"].as_array(), base_profiles.base_desktop_packages);
     parse_toml_service_array(netprof_table["services"]["units"].as_array(), base_profiles.base_services);
     parse_toml_service_array(netprof_table["services"]["desktop"]["units"].as_array(), base_profiles.base_desktop_services);
     return base_profiles;
-}
-
-auto desktop_profiles_from(const toml::table& netprof_table) noexcept -> std::vector<gucc::profile::DesktopProfile> {
-    std::vector<gucc::profile::DesktopProfile> desktop_profiles{};
-    parse_desktop_table(netprof_table["desktop"].as_table(), desktop_profiles);
-    return desktop_profiles;
 }
 
 }  // namespace
@@ -190,32 +185,23 @@ auto parse_base_profiles(std::string_view config_content) noexcept -> std::optio
     return parse_toml(config_content, "profiles"sv).transform(base_profiles_from);
 }
 
-auto parse_desktop_profiles(std::string_view config_content) noexcept -> std::optional<std::vector<DesktopProfile>> {
-    return parse_toml(config_content, "profiles"sv).transform(desktop_profiles_from);
-}
-
-auto parse_net_profiles(std::string_view config_content) noexcept -> std::optional<NetProfiles> {
-    return parse_toml(config_content, "profiles"sv).transform([](const toml::table& netprof_table) noexcept {
-        return NetProfiles{
-            .base_profiles    = base_profiles_from(netprof_table),
-            .desktop_profiles = desktop_profiles_from(netprof_table),
-        };
-    });
-}
-
 auto parse_netinstall_groups(std::string_view config_content) noexcept -> std::optional<std::vector<NetinstallGroup>> {
     return parse_toml(config_content, "profiles"sv).transform([](const toml::table& netprof_table) noexcept {
-        // simply no optional groups offered when the array is missing
         std::vector<NetinstallGroup> groups{};
         if (const auto* group_arr = netprof_table["netinstall"]["group"].as_array(); group_arr != nullptr) {
             for (const auto& node_el : *group_arr) {
                 if (const auto* tbl = node_el.as_table(); tbl != nullptr) {
-                    groups.emplace_back(parse_netinstall_group(*tbl));
+                    groups.emplace_back(parse_netinstall_group(*tbl, nullptr));
                 }
             }
         }
         return groups;
     });
+}
+
+auto net_profiles_schema(std::string_view config_content) noexcept -> std::int64_t {
+    const auto doc = parse_toml(config_content, "net profiles"sv);
+    return doc ? (*doc)["schema"].value_or(std::int64_t{0}) : 0;
 }
 
 auto merge_net_profiles(std::string_view lower, std::string_view higher) noexcept -> std::optional<std::string> {

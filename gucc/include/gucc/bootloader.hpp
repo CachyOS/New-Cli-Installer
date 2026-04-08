@@ -3,6 +3,7 @@
 
 #include "gucc/export.hpp"
 
+#include "gucc/block_devices.hpp"
 #include "gucc/error.hpp"
 
 #include <cstdint>
@@ -87,6 +88,18 @@ struct SystemdBootInstallConfig final {
     std::vector<std::string> kernel_params;
 };
 
+/// "Other systems and bootloaders" entry of limine.conf.
+struct LimineChainload final {
+    std::string name;
+    /// efi_chainload: guid(<partuuid>):<efi path>
+    std::string image_path{};
+    /// bios_chainload: drive diskseq (may be empty) and partition number
+    std::string drive{};
+    std::string partition{};
+
+    constexpr bool operator==(const LimineChainload&) const = default;
+};
+
 struct LimineInstallConfig final {
     bool is_efi{true};
     bool is_removable{};
@@ -97,6 +110,7 @@ struct LimineInstallConfig final {
     std::optional<std::string> bios_device{};
     // ESP path for /etc/default/limine
     std::optional<std::string> efi_directory{};
+    std::vector<LimineChainload> chainloads{};
 };
 
 struct RefindInstallConfig final {
@@ -119,6 +133,9 @@ auto install_grub(const GrubConfig& grub_config, const GrubInstallConfig& grub_i
 // Installs & configures systemd-boot on system
 auto install_systemd_boot(const SystemdBootInstallConfig& config) noexcept -> Result<void>;
 
+// <ESP>/loader/loader.conf content, as Calamares bootloader.conf loaderEntries
+auto gen_systemd_boot_loader_config() noexcept -> std::string_view;
+
 // Generate refind config into system
 auto gen_refind_config(const std::vector<std::string>& kernel_params) noexcept -> std::string;
 
@@ -133,6 +150,15 @@ auto install_limine(const LimineInstallConfig& limine_install_config) noexcept -
 
 // Generate /etc/default/limine (limine entry) content
 auto gen_limine_entry_config(const std::vector<std::string>& kernel_params, std::optional<std::string_view> esp_path = std::nullopt) noexcept -> std::string;
+
+// Generate <ESP>/limine.conf content; kernel entries are added later by limine-update
+auto gen_limine_config(const LimineInstallConfig& config, std::string_view machine_id) noexcept -> std::string;
+
+/// Chainload entries from `os-prober` lines `<dev>[@<efi path>]:<name>:<short>:<type>`.
+/// EFI keeps `@` lines, BIOS the rest (as Calamares); BIOS lines on partitions
+/// mounted under @p target_root are the target itself and dropped.
+auto os_prober_chainloads(std::string_view os_prober_output, const std::vector<disk::BlockDevice>& devices,
+    bool is_efi, std::string_view target_root, std::string_view sysfs = "/sys") noexcept -> std::vector<LimineChainload>;
 
 // Convert string to BootloaderType
 auto bootloader_from_string(std::string_view name) noexcept -> std::optional<BootloaderType>;

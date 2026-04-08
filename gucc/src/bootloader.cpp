@@ -7,8 +7,11 @@
 #include "gucc/kernel_params.hpp"
 #include "gucc/string_utils.hpp"
 
-#include <ranges>  // for ranges::*
-#include <string>  // for string
+#include <algorithm>   // for find
+#include <filesystem>  // for exists, read_symlink
+#include <ranges>      // for ranges::*
+#include <string>      // for string
+#include <utility>     // for pair
 
 #include <fmt/compile.h>
 #include <fmt/format.h>
@@ -121,11 +124,7 @@ GRUB_DISABLE_RECOVERY=true
 #GRUB_DISABLE_OS_PROBER=false
 )"sv;
 // NOLINTNEXTLINE
-static constexpr auto LIMINE_DEFAULT_CONFIG = R"(# Limine boot loader configuration
-timeout: 5
-remember_last_entry: yes
-
-# CachyOS Limine theme
+static constexpr auto LIMINE_THEME = R"(# CachyOS Limine theme
 # Author: diegons490 (https://github.com/diegons490/cachyos-limine-theme)
 term_palette: 1e1e2e;f38ba8;a6e3a1;f9e2af;89b4fa;f5c2e7;94e2d5;cdd6f4
 term_palette_bright: 585b70;f38ba8;a6e3a1;f9e2af;89b4fa;f5c2e7;94e2d5;cdd6f4
@@ -178,6 +177,32 @@ auto parse_grub_line(const gucc::bootloader::GrubConfig& grub_config, std::strin
         }
     }
     return std::string{line.data(), line.size()};
+}
+
+// empty when absent
+auto read_sysfs(const std::string& path) noexcept -> std::string {
+    if (std::error_code ec{}; !std::filesystem::exists(path, ec)) {
+        return {};
+    }
+    return std::string{gucc::utils::trim(gucc::file_utils::read_whole_file(path))};
+}
+
+// (drive, partition number), as Calamares get_partition_drive
+auto partition_drive(std::string_view sysfs, std::string_view devname) noexcept -> std::pair<std::string, std::string> {
+    const auto link   = fmt::format(FMT_COMPILE("{}/class/block/{}"), sysfs, devname);
+    const auto number = read_sysfs(fmt::format(FMT_COMPILE("{}/partition"), link));
+    if (number.empty()) {
+        return {std::string{devname}, "0"s};
+    }
+    std::error_code ec{};
+    return {std::filesystem::read_symlink(link, ec).parent_path().filename().string(), number};
+}
+
+auto is_mounted_under(const std::vector<gucc::disk::BlockDevice>& devices, std::string_view device, std::string_view root) noexcept -> bool {
+    const auto found = std::ranges::find(devices, device, &gucc::disk::BlockDevice::name);
+    return found != devices.end() && std::ranges::any_of(found->mountpoints, [root](std::string_view mnt) {
+        return gucc::utils::strip_prefix(mnt, root).transform([](std::string_view rest) { return rest.empty() || rest.starts_with('/'); }).value_or(false);
+    });
 }
 
 void remove_autodetect_hook(std::string_view root_mountpoint) noexcept {
@@ -235,6 +260,14 @@ auto install_systemd_boot(const SystemdBootInstallConfig& config) noexcept -> Re
         return res;
     }
 
+    const auto& loader_dir = utils::target_path(utils::target_path(config.root_mountpoint, config.efi_directory), "/loader"sv);
+    if (auto res = file_utils::create_directories(loader_dir); !res) {
+        return res;
+    }
+    if (auto res = file_utils::write_file(fmt::format(FMT_COMPILE("{}/loader.conf"), loader_dir), gen_systemd_boot_loader_config()); !res) {
+        return res;
+    }
+
     // Write /etc/kernel/cmdline
     const auto& cmdline_path  = utils::target_path(config.root_mountpoint, "/etc/kernel/cmdline"sv);
     const auto& cmdline       = fmt::format(FMT_COMPILE("{}\n"), utils::join(config.kernel_params, ' '));
@@ -251,6 +284,10 @@ auto install_systemd_boot(const SystemdBootInstallConfig& config) noexcept -> Re
         remove_autodetect_hook(config.root_mountpoint);
     }
     return {};
+}
+
+auto gen_systemd_boot_loader_config() noexcept -> std::string_view {
+    return "default @saved\ntimeout 5\nconsole-mode max\n"sv;
 }
 
 auto write_grub_config(const GrubConfig& grub_config, std::string_view root_mountpoint) noexcept -> Result<void> {
@@ -380,10 +417,80 @@ auto gen_limine_entry_config(const std::vector<std::string>& kernel_params, std:
     return result;
 }
 
+auto gen_limine_config(const LimineInstallConfig& config, std::string_view machine_id) noexcept -> std::string {
+    // entry 2 is the first kernel inside the expanded /+CachyOS
+    std::string result{"timeout: 5\ndefault_entry: 2\n"};
+    if (config.is_efi) {
+        result += "remember_last_entry: yes\n"sv;
+    }
+    result += fmt::format(FMT_COMPILE("\n{}\n"), LIMINE_THEME);
+    // limine-entry-tool files the kernel entries under this machine-id
+    if (!machine_id.empty()) {
+        result += fmt::format(FMT_COMPILE("comment: machine-id={}\n"), machine_id);
+    }
+    result += "/+CachyOS\n"sv;
+    if (config.chainloads.empty()) {
+        return result;
+    }
+
+    result += "/+Other systems and bootloaders\n"sv;
+    for (const auto& entry : config.chainloads) {
+        result += fmt::format(FMT_COMPILE("//{}\n"), entry.name);
+        if (config.is_efi) {
+            result += fmt::format(FMT_COMPILE("\tprotocol: efi_chainload\n\timage_path: {}\n"), entry.image_path);
+            continue;
+        }
+        result += "\tprotocol: bios_chainload\n"sv;
+        if (!entry.drive.empty()) {
+            result += fmt::format(FMT_COMPILE("\tdrive: {}\n"), entry.drive);
+        }
+        result += fmt::format(FMT_COMPILE("\tpartition: {}\n"), entry.partition);
+    }
+    return result;
+}
+
+auto os_prober_chainloads(std::string_view os_prober_output, const std::vector<disk::BlockDevice>& devices,
+    bool is_efi, std::string_view target_root, std::string_view sysfs) noexcept -> std::vector<LimineChainload> {
+    std::vector<LimineChainload> entries{};
+    for (const auto line : utils::make_split_view(os_prober_output)) {
+        const auto fields = utils::split_once(utils::trim(line), ':');
+        if (!fields) {
+            continue;
+        }
+        const auto [device, rest] = *fields;
+        const auto name           = utils::split_once(rest, ':').transform([](auto kv) { return kv.first; }).value_or(rest);
+        const auto efi            = utils::split_once(device, '@');
+        if (is_efi) {
+            if (!efi) {
+                continue;
+            }
+            const auto found = std::ranges::find(devices, efi->first, &disk::BlockDevice::name);
+            if (found == devices.end() || !found->partuuid) {
+                spdlog::warn("no partuuid for {}, skipping limine entry '{}'", efi->first, name);
+                continue;
+            }
+            entries.emplace_back(LimineChainload{.name = std::string{name}, .image_path = fmt::format(FMT_COMPILE("guid({}):{}"), *found->partuuid, efi->second)});
+            continue;
+        }
+        if (efi || is_mounted_under(devices, device, target_root)) {
+            continue;
+        }
+
+        auto [drive, partition] = partition_drive(sysfs, utils::strip_prefix(device, "/dev/"sv).value_or(device));
+        entries.emplace_back(LimineChainload{
+            .name      = std::string{name},
+            .drive     = read_sysfs(fmt::format(FMT_COMPILE("{}/block/{}/diskseq"), sysfs, drive)),
+            .partition = std::move(partition),
+        });
+    }
+    return entries;
+}
+
 auto install_limine(const LimineInstallConfig& limine_install_config) noexcept -> Result<void> {
     // Write limine.conf theme/base config to the boot partition
+    const auto& machine_id         = std::string{utils::trim(file_utils::read_whole_file(utils::target_path(limine_install_config.root_mountpoint, "/etc/machine-id"sv)))};
     const auto& limine_config_path = utils::target_path(limine_install_config.boot_mountpoint, "/limine.conf"sv);
-    if (auto res = file_utils::write_file(limine_config_path, LIMINE_DEFAULT_CONFIG); !res) {
+    if (auto res = file_utils::write_file(limine_config_path, bootloader::gen_limine_config(limine_install_config, machine_id)); !res) {
         return res;
     }
 
@@ -431,8 +538,8 @@ auto install_limine(const LimineInstallConfig& limine_install_config) noexcept -
         }
     }
 
-    // Add kernel entries via limine-mkinitcpio
-    return utils::arch_chroot_or_error("limine-mkinitcpio"sv, limine_install_config.root_mountpoint, "add limine kernel entries"sv);
+    // kernel entries and images, as Calamares bootloader-post-setup
+    return utils::arch_chroot_or_error("limine-update"sv, limine_install_config.root_mountpoint, "update limine entries"sv);
 }
 
 auto clear_bios_boot(std::string_view device) noexcept -> Result<void> {

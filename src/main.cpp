@@ -1,14 +1,12 @@
 #include "definitions.hpp"
-#include "install_observers.hpp"
 #include "installer_state.hpp"
+#include "simple_tui.hpp"
 #include "tui.hpp"
 #include "utils.hpp"
 
 // import cachyos
 #include "cachyos/installer_config.hpp"
 #include "cachyos/logging.hpp"
-#include "cachyos/run_from_config.hpp"
-#include "cachyos/session.hpp"
 #include "cachyos/system.hpp"
 
 // import gucc
@@ -96,22 +94,10 @@ int main(int argc, char** argv) {
             error_inter("Installer must be launched with root privileges!\n");
             return 1;
         }
-        cachyos::installer::logging::attach_stdout_sink();
-
-        cachyos::installer::InstallSession session{gucc::utils::default_runner()};
-        tui::detail::ScriptStdoutObserver script_output;
-        const auto output_handle = session.add_observer(script_output);
-
         spdlog::info("Running installer in headless mode");
-        const auto result = cachyos::installer::run_from_config(*config, session);
-        for (const auto& warn : result.warnings) {
-            spdlog::warn("install warning: {}", warn);
-        }
-        for (const auto& err : result.errors) {
-            spdlog::error("install error: {}", err);
-        }
+        const bool installed = tui::run_install(*config);
         spdlog::shutdown();
-        return result.success ? 0 : 1;
+        return installed ? 0 : 1;
     }
 
     // Check if installer has enough permissions.

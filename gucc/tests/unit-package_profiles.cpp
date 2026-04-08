@@ -4,7 +4,11 @@
 #include "gucc/logger.hpp"
 #include "gucc/package_profiles.hpp"
 
+#include <algorithm>
 #include <filesystem>
+#include <string>
+#include <utility>
+#include <vector>
 #include <string_view>
 
 #include <spdlog/sinks/callback_sink.h>
@@ -16,19 +20,11 @@ using namespace std::string_view_literals;
 static constexpr auto VALID_PROFILE_TEST = R"(
 [base-packages]
 packages = ["a","b"]
-[base-packages.desktop]
-packages = ["c","d","f"]
-[desktop.someprofile-1]
-packages = ["ca","da","fa"]
-[desktop.someprofile-2]
-packages = ["cb","db","fb"]
 )"sv;
 
 static constexpr auto VALID_PROFILE_WITH_SERVICES_TEST = R"(
 [base-packages]
 packages = ["a","b"]
-[base-packages.desktop]
-packages = ["c","d","f"]
 [services]
 units = [
   { name = "NetworkManager", action = "enable", urgent = true },
@@ -40,10 +36,6 @@ units = [
   { name = "bluetooth", action = "enable" },
   { name = "arch-update.timer", action = "enable", user = true },
 ]
-[desktop.someprofile-1]
-packages = ["ca","da","fa"]
-[desktop.someprofile-2]
-packages = ["cb","db","fb"]
 )"sv;
 
 static constexpr auto INVALID_PROFILE_TEST = R"(
@@ -57,8 +49,47 @@ pacages = ["ca,"da","fa"
 packaes = ["cb","db",fb"]
 )"sv;
 static constexpr auto SPARSE_TEST = R"(
-[desktop.kde]
+[services.desktop]
+units = []
+)"sv;
+
+static constexpr auto NETINSTALL_TEST = R"(
+[[netinstall.group]]
+name = "KDE-Desktop"
+description = "Plasma"
+"description[de]" = "Plasma auf Deutsch"
+"description[pt_BR]" = "Plasma em portugues"
+desktop = "kde"
+platform = "desktop"
+selected = false
+critical = true
+expanded = true
+immutable = true
+noncheckable = true
 packages = ["plasma-desktop"]
+
+  [[netinstall.group.subgroup]]
+  name = "Inherits"
+  packages = ["kate"]
+
+  [[netinstall.group.subgroup]]
+  name = "Explicit"
+  critical = false
+  selected = true
+  packages = ["kcalc"]
+
+    [[netinstall.group.subgroup.subgroup]]
+    name = "Nested"
+    packages = ["ktorrent"]
+
+[[netinstall.group]]
+name = "Kernels"
+description = "kernels"
+hidden = true
+kernels = true
+icon = "cpu"
+bundle = true
+packages = ["linux-cachyos"]
 )"sv;
 
 TEST_CASE("package profiles test")
@@ -75,32 +106,12 @@ TEST_CASE("package profiles test")
         auto base_profs = gucc::profile::parse_base_profiles(VALID_PROFILE_TEST);
         REQUIRE(base_profs);
         REQUIRE_EQ(base_profs->base_packages, std::vector<std::string>{"a", "b"});
-        REQUIRE_EQ(base_profs->base_desktop_packages, std::vector<std::string>{"c", "d", "f"});
-
-        auto base_desktop_profs = gucc::profile::parse_desktop_profiles(VALID_PROFILE_TEST);
-        REQUIRE(base_desktop_profs);
-        REQUIRE_EQ(base_desktop_profs->size(), 2);
-        REQUIRE_EQ((*base_desktop_profs)[0].profile_name, "someprofile-1");
-        REQUIRE_EQ((*base_desktop_profs)[0].packages, std::vector<std::string>{"ca", "da", "fa"});
-        REQUIRE_EQ((*base_desktop_profs)[1].profile_name, "someprofile-2");
-        REQUIRE_EQ((*base_desktop_profs)[1].packages, std::vector<std::string>{"cb", "db", "fb"});
-
-        auto net_profs = gucc::profile::parse_net_profiles(VALID_PROFILE_TEST);
-        REQUIRE(net_profs);
-        REQUIRE_EQ(net_profs->base_profiles.base_packages, std::vector<std::string>{"a", "b"});
-        REQUIRE_EQ(net_profs->base_profiles.base_desktop_packages, std::vector<std::string>{"c", "d", "f"});
-        REQUIRE_EQ(net_profs->desktop_profiles.size(), 2);
-        REQUIRE_EQ(net_profs->desktop_profiles[0].profile_name, "someprofile-1");
-        REQUIRE_EQ(net_profs->desktop_profiles[0].packages, std::vector<std::string>{"ca", "da", "fa"});
-        REQUIRE_EQ(net_profs->desktop_profiles[1].profile_name, "someprofile-2");
-        REQUIRE_EQ(net_profs->desktop_profiles[1].packages, std::vector<std::string>{"cb", "db", "fb"});
     }
     SECTION("valid profile with services")
     {
         auto base_profs = gucc::profile::parse_base_profiles(VALID_PROFILE_WITH_SERVICES_TEST);
         REQUIRE(base_profs);
         REQUIRE_EQ(base_profs->base_packages, std::vector<std::string>{"a", "b"});
-        REQUIRE_EQ(base_profs->base_desktop_packages, std::vector<std::string>{"c", "d", "f"});
 
         // Check base services
         REQUIRE_EQ(base_profs->base_services.size(), 3);
@@ -123,12 +134,6 @@ TEST_CASE("package profiles test")
         REQUIRE_EQ(base_profs->base_desktop_services[1].name, "arch-update.timer");
         REQUIRE_EQ(base_profs->base_desktop_services[1].action, gucc::profile::ServiceAction::Enable);
         REQUIRE_EQ(base_profs->base_desktop_services[1].is_user_service, true);
-
-        // Also verify via parse_net_profiles
-        auto net_profs = gucc::profile::parse_net_profiles(VALID_PROFILE_WITH_SERVICES_TEST);
-        REQUIRE(net_profs);
-        REQUIRE_EQ(net_profs->base_profiles.base_services.size(), 3);
-        REQUIRE_EQ(net_profs->base_profiles.base_desktop_services.size(), 2);
     }
     SECTION("valid profile without services")
     {
@@ -143,29 +148,18 @@ TEST_CASE("package profiles test")
         auto base_profs = gucc::profile::parse_base_profiles(INVALID_PROFILE_TEST);
         REQUIRE(!base_profs);
 
-        auto base_desktop_profs = gucc::profile::parse_desktop_profiles(INVALID_PROFILE_TEST);
-        REQUIRE(!base_desktop_profs);
-
-        auto net_profs = gucc::profile::parse_net_profiles(INVALID_PROFILE_TEST);
-        REQUIRE(!net_profs);
+        REQUIRE(!gucc::profile::parse_netinstall_groups(INVALID_PROFILE_TEST));
     }
     SECTION("missing sections")
     {
         auto base_profs = gucc::profile::parse_base_profiles(SPARSE_TEST);
         REQUIRE(base_profs);
         REQUIRE(base_profs->base_packages.empty());
-        REQUIRE(base_profs->base_desktop_packages.empty());
         REQUIRE(base_profs->base_services.empty());
 
-        auto desktop_profs = gucc::profile::parse_desktop_profiles(SPARSE_TEST);
-        REQUIRE(desktop_profs);
-        REQUIRE_EQ(desktop_profs->size(), 1);
-        REQUIRE_EQ((*desktop_profs)[0].profile_name, "kde");
-
-        auto net_profs = gucc::profile::parse_net_profiles(SPARSE_TEST);
-        REQUIRE(net_profs);
-        REQUIRE(net_profs->base_profiles.base_packages.empty());
-        REQUIRE_EQ(net_profs->desktop_profiles.size(), 1);
+        auto groups = gucc::profile::parse_netinstall_groups(SPARSE_TEST);
+        REQUIRE(groups);
+        REQUIRE(groups->empty());
     }
     SECTION("empty doc")
     {
@@ -173,17 +167,70 @@ TEST_CASE("package profiles test")
         REQUIRE(base_profs);
         REQUIRE(base_profs->base_packages.empty());
 
-        auto desktop_profs = gucc::profile::parse_desktop_profiles(""sv);
-        REQUIRE(desktop_profs);
-        REQUIRE(desktop_profs->empty());
-
         auto groups = gucc::profile::parse_netinstall_groups(""sv);
         REQUIRE(groups);
         REQUIRE(groups->empty());
     }
     SECTION("table header without a key")
     {
-        REQUIRE_FALSE(gucc::profile::parse_net_profiles("[[[netinstall]\n= 1\n"sv));
+        REQUIRE_FALSE(gucc::profile::parse_netinstall_groups("[[[netinstall]\n= 1\n"sv));
         REQUIRE_FALSE(gucc::profile::merge_net_profiles("a = 1\n"sv, "[ = 1\n"sv));
+    }
+}
+
+TEST_CASE("netinstall group flags")
+{
+    const auto groups = gucc::profile::parse_netinstall_groups(NETINSTALL_TEST);
+    REQUIRE(groups);
+    REQUIRE_EQ(groups->size(), 2);
+    const auto& kde = (*groups)[0];
+
+    SECTION("calamares flags")
+    {
+        CHECK_EQ(kde.desktop, "kde");
+        CHECK_EQ(kde.platform, "desktop");
+        CHECK(kde.critical);
+        CHECK(kde.expanded);
+        CHECK(kde.immutable);
+        CHECK(kde.noncheckable);
+        CHECK_FALSE(kde.hidden);
+        CHECK_FALSE(kde.kernels);
+        CHECK_EQ(kde.packages, std::vector<std::string>{"plasma-desktop"});
+    }
+    SECTION("defaults")
+    {
+        const auto& kernels = (*groups)[1];
+        CHECK_EQ(kernels.platform, "any");
+        CHECK(kernels.hidden);
+        CHECK(kernels.kernels);
+        CHECK(kernels.is_bundle);
+        CHECK_EQ(kernels.icon, "cpu");
+        CHECK_FALSE(kernels.selected);
+        CHECK_FALSE(kernels.critical);
+        CHECK_FALSE(kernels.expanded);
+        CHECK(kernels.descriptions.empty());
+        CHECK(kde.subgroups[0].platform == "any");
+        CHECK_FALSE(kde.subgroups[0].expanded);
+    }
+    SECTION("critical and selected inherit unless set")
+    {
+        REQUIRE_EQ(kde.subgroups.size(), 2);
+        const auto& inherits = kde.subgroups[0];
+        const auto& explicit_sub = kde.subgroups[1];
+        CHECK(inherits.critical);
+        CHECK_FALSE(inherits.selected);
+        CHECK_FALSE(explicit_sub.critical);
+        CHECK(explicit_sub.selected);
+        REQUIRE_EQ(explicit_sub.subgroups.size(), 1);
+        CHECK_FALSE(explicit_sub.subgroups[0].critical);
+        CHECK(explicit_sub.subgroups[0].selected);
+    }
+    SECTION("translated descriptions")
+    {
+        CHECK_EQ(kde.description, "Plasma");
+        const std::vector<std::pair<std::string, std::string>> expected{{"de", "Plasma auf Deutsch"}, {"pt_BR", "Plasma em portugues"}};
+        auto descriptions = kde.descriptions;
+        std::ranges::sort(descriptions);
+        CHECK_EQ(descriptions, expected);
     }
 }

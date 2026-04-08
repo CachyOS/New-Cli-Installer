@@ -80,12 +80,21 @@ auto query_disks(std::string_view device) noexcept -> std::optional<std::vector<
     return gucc::disk::parse_lsblk_disks_json(*output);
 }
 
+// disk names ending in a digit put 'p' before the partition number
+constexpr auto has_p_separator(std::string_view name) noexcept -> bool {
+    return name.starts_with("nvme"sv) || name.starts_with("mmcblk"sv);
+}
+
+// compressed RAM swap reports TYPE disk
+constexpr auto is_installable_disk(const BlockDevice& dev) noexcept -> bool {
+    return dev.type == "disk"sv && !gucc::utils::strip_prefix(dev.name, gucc::disk::kDevPrefix).value_or(dev.name).starts_with("zram"sv);
+}
+
 // {disk, partition number} of a device name, without .dev.
 constexpr auto split_partition(std::string_view device) noexcept -> std::pair<std::string_view, std::string_view> {
     device = gucc::utils::strip_prefix(device, gucc::disk::kDevPrefix).value_or(device);
 
-    // nvme case with partition number always after 'p'
-    if (device.starts_with("nvme"sv)) {
+    if (has_p_separator(device)) {
         return gucc::utils::split_once(device, 'p').value_or(std::pair{device, std::string_view{}});
     }
 
@@ -112,8 +121,7 @@ auto insert_partition_number(std::string_view device, std::uint32_t part_number)
         auto disk_name     = get_disk_name_from_device(device);
         return use_full_path ? fmt::format(FMT_COMPILE("/dev/{}"), disk_name) : std::string{disk_name};
     }();
-    // nvme case with partition number always after 'p'
-    if (device.contains("nvme"sv)) {
+    if (has_p_separator(get_disk_name_from_device(device))) {
         return fmt::format(FMT_COMPILE("{}p{}"), device_path, part_number);
     }
 
@@ -167,7 +175,7 @@ auto parse_lsblk_disks_json(std::string_view json_output, std::function_ref<bool
         return {};
     }
     return *devices
-        | std::ranges::views::filter([](const BlockDevice& dev) { return dev.type == "disk"sv; })
+        | std::ranges::views::filter(is_installable_disk)
         | std::ranges::views::transform([&](const BlockDevice& disk) { return to_disk_info(disk, *devices, is_ssd); })
         | std::ranges::to<std::vector<DiskInfo>>();
 }

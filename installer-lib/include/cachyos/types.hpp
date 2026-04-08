@@ -6,11 +6,12 @@
 // import gucc
 #include "gucc/bootloader.hpp"
 #include "gucc/btrfs.hpp"
+#include "gucc/luks.hpp"
 #include "gucc/partition.hpp"
 #include "gucc/server_profiles.hpp"
 #include "gucc/zfs_types.hpp"
 
-#include <cstdint>      // for int32_t
+#include <cstdint>      // for int32_t, uint8_t, uint32_t, uint64_t
 #include <functional>   // for function
 #include <optional>     // for optional
 #include <string>       // for string
@@ -80,6 +81,48 @@ struct MountSelections {
     std::vector<gucc::fs::BtrfsSubvolume> btrfs_subvolumes;
 };
 
+/// @brief One pending partition table edit.
+struct PartitionOp {
+    enum class Kind : std::uint8_t {
+        Create,    ///< new partition in [start_bytes, end_bytes], optionally formatted and flagged
+        Delete,    ///< remove `number`
+        Resize,    ///< shrink `number`: filesystem to size_bytes, partition end to end_bytes
+        Format,    ///< format `number` as fstype
+        SetFlag,   ///< set `flags` (a single flag) on `number` to flag_state
+        SetLabel,  ///< set filesystem label of `number`
+        NewTable,  ///< write an empty `table_type` table
+    };
+    Kind kind{};
+    std::uint32_t number{};
+    std::uint64_t start_bytes{};
+    std::uint64_t end_bytes{};  ///< inclusive
+    std::uint64_t size_bytes{};
+    std::string fstype;
+    std::string label;
+    std::string flags;  ///< comma list for Create
+    bool flag_state{true};
+    std::string table_type;  ///< "gpt" or "msdos"
+};
+
+/// @brief A mount wanted once the partition ops ran.
+///
+/// A `created` row is the partition made by the last Create op. With `luks`
+/// the partition is encrypted and opened as `luks_mapper_name` first, so its
+/// Create op must leave fstype empty and the row must request a format.
+struct StagedMount {
+    bool created{};          ///< device comes from the last Create op
+    std::string device;      ///< existing partition, when !created
+    std::string mountpoint;  ///< "/", "/boot/efi", "/home", ...
+    std::string fstype;
+    bool format_requested{};
+    std::string mount_opts;
+    bool is_esp{};
+    bool luks{};
+    std::string luks_passphrase;
+    std::string luks_mapper_name;  ///< without /dev/mapper/
+    gucc::crypto::LuksVersion luks_version{gucc::crypto::LuksVersion::Luks2};
+};
+
 /// How the target disk gets prepared.
 namespace partition_strategy {
 
@@ -102,12 +145,24 @@ namespace partition_strategy {
         std::optional<std::string> luks_passphrase;
     };
 
+    /// Run @p ops on the existing table of @p device, then format and mount
+    /// @p mounts. Alongside, Replace and Manual partitioning.
+    /// @warning destructive for every partition @p ops touch.
+    struct EditLayout final {
+        std::string device;
+        std::vector<PartitionOp> ops;
+        std::vector<StagedMount> mounts;
+        /// btrfs root layout. nullopt picks the CachyOS default.
+        std::optional<std::vector<gucc::fs::BtrfsSubvolume>> btrfs_subvolumes;
+    };
+
 }  // namespace partition_strategy
 
 using PartitionStrategy = std::variant<
     partition_strategy::UseExisting,
     partition_strategy::ApplyLayout,
-    partition_strategy::CreateLayout>;
+    partition_strategy::CreateLayout,
+    partition_strategy::EditLayout>;
 
 /// Crypto/LUKS/LVM state detected from the system.
 struct CryptoState {
@@ -193,6 +248,11 @@ struct InstallContext {
     /// Optional netinstall group names.
     std::vector<std::string> netinstall_groups;
 
+    /// Installed in one transaction after the desktop or server packages.
+    std::vector<std::string> additional_packages;
+    /// Dropped from the base and desktop package lists.
+    std::vector<std::string> excluded_packages;
+
     // Network profiles
     std::string net_profiles_url{kDefaultNetProfilesUrl};
     std::string net_profiles_fallback_url{kDefaultNetProfilesFallbackUrl};
@@ -245,7 +305,11 @@ struct SystemSettings {
     };
     std::string hostname;
     std::string locale;
+    /// Empty follows `locale`.
+    std::string formats_locale;
     std::string xkbmap;
+    std::string xkb_model;
+    std::string xkb_variant;
     std::string keymap;
     std::string timezone;
     std::optional<HwClock> hw_clock{};
@@ -254,6 +318,7 @@ struct SystemSettings {
 /// User account settings.
 struct UserSettings {
     std::string username;
+    std::string full_name;
     std::string password;
     std::string shell;
     /// Supplementary groups added to the new user. Empty falls back to the

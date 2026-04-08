@@ -129,10 +129,17 @@ auto get_available_mount_opts(FilesystemType fs_type) noexcept -> std::vector<Mo
     }
 }
 
-auto get_default_mount_opts(FilesystemType fs_type, bool is_ssd) noexcept -> std::string {
+auto disk_kind(std::string_view device, bool is_ssd) noexcept -> DiskKind {
+    if (device.starts_with("/dev/nvme"sv)) {
+        return DiskKind::Nvme;
+    }
+    return is_ssd ? DiskKind::Ssd : DiskKind::Hdd;
+}
+
+auto get_default_mount_opts(FilesystemType fs_type, DiskKind disk) noexcept -> std::string {
     switch (fs_type) {
     case FilesystemType::Btrfs:
-        if (is_ssd) {
+        if (disk == DiskKind::Nvme) {
             return "defaults,noatime,compress=zstd:1"s;
         }
         return "defaults,noatime,compress=zstd"s;

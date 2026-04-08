@@ -17,6 +17,7 @@ cos_add_library(${PROJECT_NAME} EXPORT_MACRO CACHYOS_INSTALLER EXPORT_HEADER cac
    src/config.cpp
    src/disk.cpp
    src/packages.cpp
+   src/package_resolution.cpp
    src/bootloader.cpp
    src/crypto.cpp
    src/validation.cpp
@@ -38,6 +39,7 @@ cos_add_library(${PROJECT_NAME} EXPORT_MACRO CACHYOS_INSTALLER EXPORT_HEADER cac
    src/steps/desktop.cpp
    src/steps/desktop_configure.cpp
    src/steps/server_packages.cpp
+   src/steps/additional_packages.cpp
    src/steps/ssh_keys.cpp
    src/steps/server_firewall.cpp
    src/steps/autologin.cpp

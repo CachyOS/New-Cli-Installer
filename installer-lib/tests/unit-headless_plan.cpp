@@ -220,6 +220,21 @@ TEST_CASE("headless partitioning")
         CHECK_EQ(layout->partitions.front().size, "512MiB"sv);
         CHECK_EQ(layout->partitions.back().fstype, "ext4"sv);
     }
+    SECTION("allow_auto_partition puts the rEFInd ESP at /boot")
+    {
+        auto cfg = valid_uefi_config();
+        cfg.partitions.clear();
+        cfg.allow_auto_partition = true;
+        cfg.bootloader           = "refind"s;
+
+        const auto strategy = headless_strategy_from_config(cfg, true);
+        REQUIRE(strategy.has_value());
+
+        const auto* layout = std::get_if<strategy::CreateLayout>(&*strategy);
+        REQUIRE(layout != nullptr);
+        CHECK_EQ(layout->partitions.front().mountpoint, "/boot"sv);
+        CHECK_EQ(layout->partitions.front().size, "2048MiB"sv);
+    }
     SECTION("luks_passphrase passed")
     {
         auto cfg            = valid_uefi_config();
@@ -371,6 +386,7 @@ TEST_CASE("headless partitioning")
     {
         auto cfg           = valid_zfs_config();
         cfg.zfs_passphrase = "hunter2"s;
+        cfg.bootloader     = "systemd-boot"s;
 
         const auto strategy = headless_strategy_from_config(cfg, true);
         REQUIRE(strategy.has_value());
@@ -380,6 +396,16 @@ TEST_CASE("headless partitioning")
         REQUIRE(layout->zfs_setup.has_value());
         REQUIRE(layout->zfs_setup->passphrase.has_value());
         REQUIRE_EQ(*layout->zfs_setup->passphrase, "hunter2"sv);
+    }
+    SECTION("zfs passphrase with grub rejected")
+    {
+        auto cfg           = valid_zfs_config();
+        cfg.zfs_passphrase = "hunter2"s;
+        cfg.bootloader     = "grub"s;
+
+        const auto strategy = headless_strategy_from_config(cfg, true);
+        REQUIRE_FALSE(strategy.has_value());
+        REQUIRE(contains(joined_errors(strategy.error()), "GRUB cannot unlock"sv));
     }
     SECTION("no zfs_setup for non-zfs")
     {

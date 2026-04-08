@@ -8,6 +8,7 @@
 #include <optional>     // for optional
 #include <string>       // for string
 #include <string_view>  // for string_view
+#include <vector>       // for vector
 
 GUCC_EXPORT_BEGIN
 
@@ -34,6 +35,30 @@ struct Config {
     /// xorg XkbOptions (comma-separated)
     std::optional<std::string> x11_options;
 };
+
+struct XkbEntry {
+    std::string name;
+    std::string description;
+};
+
+struct XkbVariant {
+    std::string layout;
+    std::string name;
+    std::string description;
+};
+
+/// Models, layouts and variants of an xkb rules `.lst` file.
+struct XkbRules {
+    std::vector<XkbEntry> models;
+    std::vector<XkbEntry> layouts;
+    std::vector<XkbVariant> variants;
+};
+
+/// Parse xkeyboard-config's `base.lst`; options are skipped.
+[[nodiscard]] auto parse_xkb_rules(std::string_view content) noexcept -> XkbRules;
+
+/// The live system's /usr/share/X11/xkb/rules/base.lst, empty when missing.
+[[nodiscard]] auto get_xkb_rules() noexcept -> XkbRules;
 
 /// Generate the body of /etc/vconsole.conf. The FONT line is emitted only
 /// when @p font holds a value.

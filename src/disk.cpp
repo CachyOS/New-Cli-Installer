@@ -227,7 +227,7 @@ void select_filesystem(std::string_view file_sys) noexcept {
 }
 
 auto default_mount_opts(std::string_view device, std::string_view fstype) noexcept -> std::string {
-    return gucc::fs::get_default_mount_opts(gucc::fs::string_to_filesystem_type(fstype), gucc::disk::is_device_ssd(device));
+    return gucc::fs::get_default_mount_opts(gucc::fs::string_to_filesystem_type(fstype), gucc::fs::disk_kind(device, gucc::disk::is_device_ssd(device)));
 }
 
 auto mount_partition(std::string_view partition, std::string_view mountpoint, std::string_view mount_dev, std::string_view mount_opts) noexcept -> bool {
@@ -462,63 +462,6 @@ auto apply_mount_selections(const MountSelections& selections) noexcept -> bool 
     utils::dump_partitions_to_log(partitions);
     tui::state().inputs.ctx.partition_schema = std::move(partitions);
     return true;
-}
-
-auto mount_partition_headless() noexcept -> bool {
-    auto& st              = tui::state();
-    const auto& partition = st.disk.partition;
-    const auto& mount_dev = st.disk.mount;
-    auto& mount_opts      = st.disk.mount_opts;
-    mount_opts            = utils::default_mount_opts(partition, st.inputs.ctx.filesystem_name);
-
-    if (!utils::mount_partition(partition, utils::get_mountpoint(), mount_dev, mount_opts)) {
-        spdlog::error("Failed to mount current partition {}", partition);
-        return false;
-    }
-    utils::remove_from_partition_list(partition);
-    return true;
-}
-
-void make_esp_headless(std::vector<gucc::fs::Partition>& partitions,
-    std::string_view part_name,
-    gucc::bootloader::BootloaderType bootloader_type,
-    bool reformat_part,
-    std::string_view boot_part_mountpoint) noexcept {
-    /* clang-format off */
-    if (!tui::state().inputs.ctx.is_uefi()) { return; }
-    /* clang-format on */
-
-    auto& partition = tui::state().disk.partition;
-    partition       = std::string{part_name};
-
-    const auto& uefi_mount = boot_part_mountpoint.empty()
-        ? cachyos::installer::bootloader_default_mount(bootloader_type, tui::state().inputs.ctx.system_mode)
-        : boot_part_mountpoint;
-
-    // If it is already a fat/vfat partition, skip formatting
-    const bool is_fat_part = gucc::fs::utils::get_device_fstype(partition) == "vfat"sv;
-    const bool do_format   = !is_fat_part && reformat_part;
-
-    // Apply ESP
-    utils::EspSelection esp_selection{
-        .device           = partition,
-        .mountpoint       = std::string{uefi_mount},
-        .format_requested = do_format,
-    };
-    if (!utils::apply_esp_selection(esp_selection, partitions, true)) {
-        spdlog::error("Failed to apply ESP actions");
-    }
-}
-
-auto attach_luks_info(gucc::fs::Partition partition) noexcept -> gucc::fs::Partition {
-    const auto& crypto = tui::state().inputs.ctx.crypto;
-    if (const auto& luks_name = crypto.luks_name; !luks_name.empty()) {
-        partition.luks_mapper_name = luks_name;
-    }
-    if (const auto& luks_uuid = crypto.luks_uuid; !luks_uuid.empty()) {
-        partition.luks_uuid = luks_uuid;
-    }
-    return partition;
 }
 
 }  // namespace utils

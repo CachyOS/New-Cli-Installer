@@ -1,0 +1,22 @@
+{
+    "install_type": "simple",
+    "headless_mode": true,
+    "device": "/dev/nvme0n1",
+    "fs_name": "btrfs",
+    "partition_edits": {
+        "ops": [
+            {"op": "resize", "number": 3, "end_bytes": 214871048191, "size_bytes": 214748364800, "fs_name": "ntfs"},
+            {"op": "create", "start_bytes": 214871048192, "end_bytes": 512109142015}
+        ],
+        "mounts": [
+            {"device": "/dev/nvme0n1p1", "mountpoint": "/boot/efi", "esp": true},
+            {"device": "/dev/nvme0n1p4", "mountpoint": "/", "format": true}
+        ]
+    },
+    "timezone": "Europe/Berlin",
+    "user_name": "user",
+    "user_pass": "1234",
+    "desktop": "kde",
+    "bootloader": "grub",
+    "additional_packages": ["vlc"]
+}

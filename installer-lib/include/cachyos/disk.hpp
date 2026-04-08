@@ -88,19 +88,13 @@ inline constexpr std::string_view kLuksRootMapper{"cryptroot"};
     std::string_view mountpoint) noexcept -> bool;
 
 /// Default ESP/boot mountpoint for bootloader.
+/// Calamares partition.conf: efiSystemPartition is /boot, only the grub override uses /boot/efi.
 [[nodiscard]] constexpr auto bootloader_default_mount(
     gucc::bootloader::BootloaderType bootloader, InstallContext::SystemMode mode) noexcept -> std::string_view {
-
-    using gucc::bootloader::BootloaderType;
-    if (bootloader == BootloaderType::SystemdBoot
-        || bootloader == BootloaderType::Limine
-        || mode == InstallContext::SystemMode::BIOS) {
-        return "/boot";
-    }
-    if (bootloader == BootloaderType::Grub || bootloader == BootloaderType::Refind) {
+    if (bootloader == gucc::bootloader::BootloaderType::Grub && mode == InstallContext::SystemMode::UEFI) {
         return "/boot/efi";
     }
-    return "unknown bootloader";
+    return "/boot";
 }
 
 /// ESP placement on an erased disk.

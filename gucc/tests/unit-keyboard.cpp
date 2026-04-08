@@ -153,3 +153,41 @@ EndSection
         }
     }
 }
+
+TEST_CASE("keyboard::parse_xkb_rules")
+{
+    static constexpr auto kBaseLst = R"(! model
+  pc105           Generic 105-key PC
+  thinkpad        IBM ThinkPad 560Z/600/600E/A22E
+
+! layout
+  us              English (US)
+  de              German
+
+! variant
+  intl            us: English (US, intl., with dead keys)
+  nodeadkeys      de: German (no dead keys)
+
+! option
+  grp             Switching to another layout
+)"sv;
+
+    const auto rules = gucc::keyboard::parse_xkb_rules(kBaseLst);
+
+    REQUIRE_EQ(rules.models.size(), 2);
+    CHECK_EQ(rules.models[0].name, "pc105");
+    CHECK_EQ(rules.models[0].description, "Generic 105-key PC");
+    CHECK_EQ(rules.models[1].description, "IBM ThinkPad 560Z/600/600E/A22E");
+
+    REQUIRE_EQ(rules.layouts.size(), 2);
+    CHECK_EQ(rules.layouts[1].name, "de");
+    CHECK_EQ(rules.layouts[1].description, "German");
+
+    REQUIRE_EQ(rules.variants.size(), 2);
+    CHECK_EQ(rules.variants[0].layout, "us");
+    CHECK_EQ(rules.variants[0].name, "intl");
+    CHECK_EQ(rules.variants[0].description, "English (US, intl., with dead keys)");
+    CHECK_EQ(rules.variants[1].layout, "de");
+
+    CHECK(gucc::keyboard::parse_xkb_rules(""sv).models.empty());
+}

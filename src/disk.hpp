@@ -39,17 +39,6 @@ auto select_btrfs_subvolumes(std::string_view root_mountpoint) noexcept -> std::
 // Mounts partitions
 [[nodiscard]] auto apply_mount_selections(const MountSelections& selections) noexcept -> bool;
 
-// Mount the "current" partition from state using auto-detected defaults.
-auto mount_partition_headless() noexcept -> bool;
-
-// Setup ESP partition in headless mode (no TUI interaction).
-auto make_esp_headless(std::vector<gucc::fs::Partition>& partitions, std::string_view part_name,
-    gucc::bootloader::BootloaderType bootloader_type, bool reformat_part = true,
-    std::string_view boot_part_mountpoint = {}) noexcept -> void;
-
-/// Partition with the LUKS mapper/UUID of the last mount.
-[[nodiscard]] auto attach_luks_info(gucc::fs::Partition partition) noexcept -> gucc::fs::Partition;
-
 auto lvm_show_vg() noexcept -> std::vector<std::pair<std::string, std::string>>;
 
 [[nodiscard]] bool zfs_auto_pres(std::string_view partition, std::string_view zfs_zpool_name) noexcept;

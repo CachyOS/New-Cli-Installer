@@ -31,9 +31,6 @@ struct DiskSelection {
 
     std::vector<gucc::fs::BtrfsSubvolume> btrfs_subvolumes;
     bool use_default_subvolumes{true};
-
-    /// Provided layout from config.
-    std::vector<cachyos::installer::PartitionConfig> ready_partitions;
 };
 
 /// settings "menus". frontend mode.
@@ -44,11 +41,12 @@ enum class MenuMode : std::uint8_t {
 };
 
 struct InstallerState {
+    /// As parsed at startup; simple mode installs from a copy of it.
+    cachyos::installer::InstallerConfig config;
     cachyos::installer::InstallerInputs inputs;
     std::optional<gucc::bootloader::BootloaderType> bootloader;
     DiskSelection disk;
 
-    std::string post_install;
     MenuMode menus{MenuMode::Ask};
     /// Progress widgets print plain lines instead.
     bool plain_progress{false};

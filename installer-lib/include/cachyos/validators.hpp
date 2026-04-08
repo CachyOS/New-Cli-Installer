@@ -17,6 +17,12 @@ namespace cachyos::installer {
 
 [[nodiscard]] auto validate_username(std::string_view username) noexcept -> std::expected<void, std::string>;
 
+/// At least 4 characters, as Calamares.
+[[nodiscard]] auto validate_password(std::string_view password) noexcept -> std::expected<void, std::string>;
+
+/// GECOS comment as useradd accepts it.
+[[nodiscard]] auto validate_full_name(std::string_view full_name) noexcept -> std::expected<void, std::string>;
+
 [[nodiscard]] inline auto is_valid_hostname(std::string_view hostname) noexcept -> bool {
     return validate_hostname(hostname).has_value();
 }

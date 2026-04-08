@@ -578,7 +578,7 @@ auto apply_swap(const SwapSelection& swap,
         break;
     }
     case SwapSelection::Type::Partition: {
-        auto swap_opts = gucc::fs::get_default_mount_opts(gucc::fs::FilesystemType::LinuxSwap, false);
+        auto swap_opts = gucc::fs::get_default_mount_opts(gucc::fs::FilesystemType::LinuxSwap, gucc::fs::DiskKind::Hdd);
         auto swap_part = gucc::fs::Partition{
             .fstype     = "linuxswap"s,
             .mountpoint = ""s,

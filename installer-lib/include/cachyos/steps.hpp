@@ -62,9 +62,8 @@ namespace cachyos::installer::steps {
 [[nodiscard]] auto machine_id(const InstallContext& ctx) noexcept
     -> std::expected<void, std::string>;
 
-/// Install the selected desktop environment packages.
-/// No-op in server mode or when no desktop is selected.
-[[nodiscard]] auto desktop(const InstallContext& ctx) noexcept
+/// Netinstall pass: the default groups plus @ref InstallContext::desktop's group. No-op in server mode.
+[[nodiscard]] auto desktop(const SystemSettings& sys, const InstallContext& ctx) noexcept
     -> std::expected<void, std::string>;
 
 /// Post-pacstrap desktop configuration.
@@ -72,8 +71,12 @@ namespace cachyos::installer::steps {
 [[nodiscard]] auto desktop_configure(const InstallContext& ctx) noexcept
     -> std::expected<void, std::string>;
 
-/// Install server packages.
-[[nodiscard]] auto server_packages(const InstallContext& ctx) noexcept
+/// Install the server profile packages with the netinstall groups it names.
+[[nodiscard]] auto server_packages(const SystemSettings& sys, const InstallContext& ctx) noexcept
+    -> std::expected<void, std::string>;
+
+/// Install @ref InstallContext::additional_packages.
+[[nodiscard]] auto additional_packages(const InstallContext& ctx) noexcept
     -> std::expected<void, std::string>;
 
 /// Setup ssh access.

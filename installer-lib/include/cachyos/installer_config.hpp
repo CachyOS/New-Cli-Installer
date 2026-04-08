@@ -4,6 +4,7 @@
 #include "cachyos/export.hpp"
 
 #include "cachyos/config.hpp"
+#include "cachyos/types.hpp"
 
 #include <cstdint>      // for int32_t
 #include <expected>     // for expected
@@ -49,6 +50,15 @@ struct SubvolumeConfig {
     std::string mountpoint;
 };
 
+/// Edits to the existing partition table of `device`, see docs/config.md.
+///
+/// Mounts name partitions by device path. A partition a Create op makes gets
+/// the lowest number unused at that point, as parted assigns it.
+struct PartitionEditsConfig {
+    std::vector<PartitionOp> ops;
+    std::vector<StagedMount> mounts;
+};
+
 /// Main installer configuration.
 struct InstallerConfig {
     // Install type
@@ -69,6 +79,10 @@ struct InstallerConfig {
     /// that forgot its layout fails instead of wiping the named disk.
     bool allow_auto_partition{false};
 
+    /// Alongside/Replace/Manual: edit the table instead of erasing it.
+    /// Excludes `partitions` and `allow_auto_partition`.
+    std::optional<PartitionEditsConfig> partition_edits{};
+
     /// Encrypt the swap partition on the installed system.
     bool encrypt_swap{false};
 
@@ -78,14 +92,22 @@ struct InstallerConfig {
     // System settings
     std::optional<std::string> hostname{};
     std::optional<std::string> locale{};
+    /// LC_* format categories; unset follows `locale`.
+    std::optional<std::string> formats_locale{};
     std::optional<std::string> xkbmap{};
+    std::optional<std::string> xkb_model{};
+    /// A variant of the `xkbmap` layout.
+    std::optional<std::string> xkb_variant{};
     std::optional<std::string> console_keymap{};
     std::optional<std::string> timezone{};
 
     // User settings
     std::optional<std::string> user_name{};
+    /// GECOS comment of the user.
+    std::optional<std::string> user_full_name{};
     std::optional<std::string> user_pass{};
     std::optional<std::string> user_shell{};
+    /// Unset reuses `user_pass`.
     std::optional<std::string> root_pass{};
 
     /// Passphrase for native ZFS encryption of the root pool.
@@ -97,6 +119,10 @@ struct InstallerConfig {
     std::optional<std::string> kernel{};
     std::optional<std::string> desktop{};
     std::optional<std::string> bootloader{};
+    /// Installed in one transaction after the desktop or server packages.
+    std::vector<std::string> additional_packages{};
+    /// Dropped from the base and desktop package lists.
+    std::vector<std::string> excluded_packages{};
 
     // Server Edition
     std::optional<std::string> server_profile{};
@@ -133,6 +159,10 @@ struct InstallerConfig {
 
 /// Returns default InstallerConfig with sensible defaults.
 [[nodiscard]] auto get_default_config() noexcept -> InstallerConfig;
+
+/// Field mapping only; no system detection, partition strategy or profile resolution.
+[[nodiscard]] auto installer_config_inputs(const InstallerConfig& cfg) noexcept
+    -> cachyos::installer::InstallerInputs;
 
 /// Translate a parsed settings `InstallerConfig`.
 [[nodiscard]] auto installer_config_to_inputs(const InstallerConfig& cfg) noexcept

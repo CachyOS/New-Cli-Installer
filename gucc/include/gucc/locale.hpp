@@ -13,12 +13,12 @@ GUCC_EXPORT_BEGIN
 
 namespace gucc::locale {
 
-// Set system language
-auto set_locale(std::string_view locale, std::string_view mountpoint) noexcept -> Result<void>;
+/// Set system language; @p formats_locale drives the LC_* format categories
+/// (Calamares' "numbers and dates"), empty means @p locale.
+auto set_locale(std::string_view locale, std::string_view mountpoint, std::string_view formats_locale = {}) noexcept -> Result<void>;
 
-// Prepare system language.
-// Sets without updating system locale
-auto prepare_locale_set(std::string_view locale, std::string_view mountpoint) noexcept -> Result<void>;
+/// Writes locale.conf and enables both locales in locale.gen without running locale-gen.
+auto prepare_locale_set(std::string_view locale, std::string_view mountpoint, std::string_view formats_locale = {}) noexcept -> Result<void>;
 
 // List possible locales
 auto get_possible_locales() noexcept -> std::vector<std::string>;

@@ -379,7 +379,8 @@ void install_base(std::string_view packages) noexcept {
     ctx.kernel = std::string{packages};
 
     const auto task = [&]() -> bool {
-        if (!succeeded(cachyos::installer::steps::base(ctx))) {
+        // the default netinstall groups carry networking and the common tools; the pacstrap set alone has neither
+        if (!succeeded(cachyos::installer::steps::base(ctx)) || !succeeded(cachyos::installer::steps::desktop(tui::state().inputs.sys, ctx))) {
             return false;
         }
         // NOTE: advanced TUI is now different from common install path, soo needed
@@ -406,7 +407,7 @@ void install_desktop(std::string_view desktop) noexcept {
     const auto desktop_ctx = utils::build_install_context();
 
     const auto task = [&]() -> bool {
-        if (!succeeded(cachyos::installer::steps::desktop(desktop_ctx))
+        if (!succeeded(cachyos::installer::steps::desktop(tui::state().inputs.sys, desktop_ctx))
             || !succeeded(cachyos::installer::steps::desktop_configure(desktop_ctx))) {
             return false;
         }
@@ -452,7 +453,7 @@ auto setup_esp_partition(std::string_view device, std::string_view mountpoint, [
         .fstype     = "vfat",
         .mountpoint = std::string{mountpoint},
         .device     = std::string{device},
-        .mount_opts = gucc::fs::get_default_mount_opts(gucc::fs::FilesystemType::Vfat, is_boot_ssd),
+        .mount_opts = gucc::fs::get_default_mount_opts(gucc::fs::FilesystemType::Vfat, gucc::fs::disk_kind(device, is_boot_ssd)),
     };
 #endif
 
@@ -661,15 +662,6 @@ void show_iwctl() noexcept {
     }
 }
 
-void enable_autologin([[maybe_unused]] std::string_view dm, [[maybe_unused]] std::string_view username) noexcept {
-#ifdef NDEVENV
-    const auto result = cachyos::installer::enable_autologin(dm, username, utils::get_mountpoint());
-    if (!result) {
-        spdlog::error("Failed to enable autologin: {}", result.error());
-    }
-#endif
-}
-
 auto parse_config(std::string_view config_path) noexcept -> std::expected<cachyos::installer::InstallerConfig, std::string> {
     spdlog::info("CachyOS installer version '{}'", INSTALLER_VERSION);
 
@@ -692,14 +684,6 @@ auto parse_config(std::string_view config_path) noexcept -> std::expected<cachyo
         spdlog::info("Server profile enabled!");
     }
     return config;
-}
-
-auto setup_luks_keyfile() noexcept -> bool {
-#ifdef NDEVENV
-    return succeeded(cachyos::installer::setup_luks_keyfile(utils::get_mountpoint()));
-#else
-    return true;
-#endif
 }
 
 auto list_installed_kernels(std::string_view boot_dir) noexcept -> std::vector<std::string> {

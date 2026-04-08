@@ -7,7 +7,9 @@
 
 #include <algorithm>   // for contains, count
 #include <filesystem>  // for current_path
+#include <ranges>
 #include <string>
+#include <vector>
 
 #include <spdlog/sinks/callback_sink.h>
 #include <spdlog/spdlog.h>
@@ -85,4 +87,14 @@ TEST_CASE("init_server_profile")
         CHECK(!res.has_value());
         CHECK(!ctx.resolved_server.has_value());
     }
+}
+
+TEST_CASE("fetch_server_profiles follows profile_order")
+{
+    const auto profiles = cachyos::installer::fetch_server_profiles(server_ctx({}));
+    REQUIRE(profiles.has_value());
+    CHECK_EQ(profiles->default_profile, "minimal"s);
+
+    const auto ids = profiles->profiles | std::ranges::views::transform(&gucc::profile::ServerProfile::id) | std::ranges::to<std::vector<std::string>>();
+    CHECK_EQ(ids, profiles->profile_order);
 }

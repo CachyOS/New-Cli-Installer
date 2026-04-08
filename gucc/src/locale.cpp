@@ -32,30 +32,38 @@ auto list_localectl(std::string_view subcommand, std::string_view what) noexcept
 
 namespace gucc::locale {
 
-auto prepare_locale_set(std::string_view locale, std::string_view mountpoint) noexcept -> Result<void> {
+auto prepare_locale_set(std::string_view locale, std::string_view mountpoint, std::string_view formats_locale) noexcept -> Result<void> {
     const auto& locale_config_path = utils::target_path(mountpoint, "/etc/locale.conf"sv);
     const auto& locale_gen_path    = utils::target_path(mountpoint, "/etc/locale.gen"sv);
+    const auto formats             = formats_locale.empty() ? locale : formats_locale;
 
+    // LANG and LC_MESSAGES follow the language, the rest the formats
     static constexpr auto LOCALE_CONFIG_PART = R"(LANG="{0}"
-LC_NUMERIC="{0}"
-LC_TIME="{0}"
-LC_MONETARY="{0}"
-LC_PAPER="{0}"
-LC_NAME="{0}"
-LC_ADDRESS="{0}"
-LC_TELEPHONE="{0}"
-LC_MEASUREMENT="{0}"
-LC_IDENTIFICATION="{0}"
+LC_NUMERIC="{1}"
+LC_TIME="{1}"
+LC_MONETARY="{1}"
+LC_PAPER="{1}"
+LC_NAME="{1}"
+LC_ADDRESS="{1}"
+LC_TELEPHONE="{1}"
+LC_MEASUREMENT="{1}"
+LC_IDENTIFICATION="{1}"
 LC_MESSAGES="{0}"
 )";
 
-    if (auto res = file_utils::write_file(locale_config_path, fmt::format(LOCALE_CONFIG_PART, locale)); !res) {
+    if (auto res = file_utils::write_file(locale_config_path, fmt::format(LOCALE_CONFIG_PART, locale, formats)); !res) {
         return res;
     }
 
     // TODO(vnepogodin): refactor and make backups of locale config and locale gen
-    const auto& locale_gen = file_utils::read_whole_file(locale_gen_path);
-    if (locale_gen.empty() || !file_utils::write_file(locale_gen_path, detail::uncomment_locale(locale_gen, locale))) {
+    auto locale_gen = file_utils::read_whole_file(locale_gen_path);
+    if (!locale_gen.empty()) {
+        locale_gen = detail::uncomment_locale(locale_gen, locale);
+        if (formats != locale) {
+            locale_gen = detail::uncomment_locale(locale_gen, formats);
+        }
+    }
+    if (locale_gen.empty() || !file_utils::write_file(locale_gen_path, locale_gen)) {
         spdlog::warn("Failed to uncomment locale '{}' in {}", locale, locale_gen_path);
     }
 
@@ -63,9 +71,9 @@ LC_MESSAGES="{0}"
     return {};
 }
 
-auto set_locale(std::string_view locale, std::string_view mountpoint) noexcept -> Result<void> {
+auto set_locale(std::string_view locale, std::string_view mountpoint, std::string_view formats_locale) noexcept -> Result<void> {
     // Prepare locale
-    if (auto res = locale::prepare_locale_set(locale, mountpoint); !res) {
+    if (auto res = locale::prepare_locale_set(locale, mountpoint, formats_locale); !res) {
         return res;
     }
 

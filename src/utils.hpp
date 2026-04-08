@@ -86,9 +86,7 @@ void id_system() noexcept;
 [[nodiscard]] bool handle_connection() noexcept;
 void show_iwctl() noexcept;
 
-void enable_autologin(std::string_view dm, std::string_view username) noexcept;
 [[nodiscard]] auto parse_config(std::string_view config_path = "settings.json") noexcept -> std::expected<cachyos::installer::InstallerConfig, std::string>;
-auto setup_luks_keyfile() noexcept -> bool;
 void grub_mkconfig() noexcept;
 
 [[nodiscard]] auto list_installed_kernels(std::string_view boot_dir) noexcept -> std::vector<std::string>;

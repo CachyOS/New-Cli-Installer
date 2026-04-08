@@ -3,11 +3,10 @@
 #include "gucc/fetch_file.hpp"
 #include "gucc/fs_utils.hpp"
 #include "gucc/package_profiles.hpp"
-#include "gucc/string_utils.hpp"
 
-#include <algorithm>    // for find, search
-#include <array>        // for array
+#include <algorithm>    // for find, for_each
 #include <ranges>       // for ranges::*
+#include <span>         // for span
 #include <string>       // for string
 #include <type_traits>  // for invoke_result_t
 #include <utility>      // for forward
@@ -22,39 +21,13 @@ using namespace std::string_view_literals;
 
 namespace {
 
-struct DesktopMatch {
-    // recognized [desktop.'keyword'] from net profiles
-    std::string_view keyword;
-    bool needs_xorg;
-};
-
-static constexpr std::array kDesktopMatches{
-    DesktopMatch{.keyword = "i3wm"sv, .needs_xorg = true},
-    DesktopMatch{.keyword = "sway"sv, .needs_xorg = false},
-    DesktopMatch{.keyword = "kde"sv, .needs_xorg = true},
-    DesktopMatch{.keyword = "xfce"sv, .needs_xorg = true},
-    DesktopMatch{.keyword = "gnome"sv, .needs_xorg = true},
-    DesktopMatch{.keyword = "wayfire"sv, .needs_xorg = false},
-    DesktopMatch{.keyword = "openbox"sv, .needs_xorg = true},
-    DesktopMatch{.keyword = "lxqt"sv, .needs_xorg = true},
-    DesktopMatch{.keyword = "bspwm"sv, .needs_xorg = true},
-    DesktopMatch{.keyword = "cinnamon"sv, .needs_xorg = true},
-    DesktopMatch{.keyword = "ukui"sv, .needs_xorg = true},
-    DesktopMatch{.keyword = "qtile"sv, .needs_xorg = true},
-    DesktopMatch{.keyword = "mate"sv, .needs_xorg = true},
-    DesktopMatch{.keyword = "lxde"sv, .needs_xorg = true},
-    DesktopMatch{.keyword = "hyprland"sv, .needs_xorg = false},
-    DesktopMatch{.keyword = "budgie"sv, .needs_xorg = true},
-};
-
 constinit std::optional<std::string> cached_content;  // NOLINT
 constinit std::string cached_url;                     // NOLINT
 constinit std::string cached_fallback_url;            // NOLINT
 constinit std::string cached_user_path;               // NOLINT
 
-// build the merged net-profiles doc from two layers:
-//  - base: the regular installer net-profiles.toml
-//  - user: an optional user-supplied one on top
+// layers, lowest first: vendored (fallback url) < fetched (url) < user. so groups missing from an
+// older fetched doc still come from the vendored one
 auto fetch_net_profiles_cached(const gucc::package::NetProfileInfo& info) noexcept -> std::optional<std::string> {
     if (cached_content
         && cached_url == info.net_profs_url
@@ -64,26 +37,33 @@ auto fetch_net_profiles_cached(const gucc::package::NetProfileInfo& info) noexce
         return cached_content;
     }
 
-    auto base_content = gucc::fetch::fetch_file_from_url(info.net_profs_url, info.net_profs_fallback_url);
-    if (!base_content) {
+    std::vector<std::string> contents;
+    const auto add_layer = [&contents](std::string_view url, std::string_view what) {
+        if (url.empty()) {
+            return;
+        }
+        if (auto content = gucc::fetch::fetch_file(url)) {
+            // merging an older doc would mix its desktop lists with the groups, so it is rejected whole
+            if (const auto schema = gucc::profile::net_profiles_schema(*content); schema < gucc::profile::kNetProfilesSchema) {
+                spdlog::warn("net profiles: ignoring {} layer '{}': schema {} < {}", what, url, schema, gucc::profile::kNetProfilesSchema);
+                return;
+            }
+            contents.emplace_back(std::move(*content));
+        } else {
+            spdlog::warn("net profiles: could not load {} layer from '{}', ignoring it", what, url);
+        }
+    };
+    add_layer(info.net_profs_fallback_url, "vendored"sv);
+    if (info.net_profs_url != info.net_profs_fallback_url) {
+        add_layer(info.net_profs_url, "fetched"sv);
+    }
+    if (contents.empty()) {
         spdlog::error("net profiles: failed to load base layer (url '{}', fallback '{}')", info.net_profs_url, info.net_profs_fallback_url);
         return std::nullopt;
     }
+    add_layer(info.net_profs_user_path, "user"sv);
 
-    // user profile
-    std::optional<std::string> user_content;
-    if (!info.net_profs_user_path.empty()) {
-        user_content = gucc::fetch::fetch_file(info.net_profs_user_path);
-        if (!user_content) {
-            spdlog::warn("net profiles: could not load user layer from '{}', ignoring it", info.net_profs_user_path);
-        }
-    }
-
-    std::vector<std::string_view> layers{*base_content};
-    if (user_content) {
-        layers.emplace_back(*user_content);
-    }
-
+    const std::vector<std::string_view> layers(contents.begin(), contents.end());
     auto merged = gucc::profile::load_layered_net_profiles(layers);
     if (!merged) {
         spdlog::error("net profiles: failed to merge layered net profiles");
@@ -128,27 +108,22 @@ auto load_net_profiles_as(const gucc::package::NetProfileInfo& info, Parser&& pa
 
 namespace gucc::package {
 
-auto get_pkglist_base(std::string_view packages, std::string_view root_filesystem, bool server_mode, NetProfileInfo net_profile_info) noexcept -> std::optional<std::vector<std::string>> {
+auto get_pkglist_base(std::span<const std::string> kernel_packages, std::string_view root_filesystem, bool server_mode, NetProfileInfo net_profile_info) noexcept -> std::optional<std::vector<std::string>> {
     const auto& is_root_on_zfs      = (root_filesystem == "zfs"sv);
     const auto& is_root_on_btrfs    = (root_filesystem == "btrfs"sv);
     const auto& is_root_on_bcachefs = (root_filesystem == "bcachefs"sv);
 
-    auto pkg_list = utils::make_multiline(packages, false, ' ');
-
-    const auto pkg_count = pkg_list.size();
-    for (std::size_t i = 0; i < pkg_count; ++i) {
-        // NOTE: copy pkg instead of using reference
-        const auto pkg = pkg_list[i];
-        if (is_root_on_zfs && pkg.starts_with("linux-cachyos")) {
-            pkg_list.emplace_back(fmt::format(FMT_COMPILE("{}-zfs"), pkg));
-        }
-        pkg_list.emplace_back(fmt::format(FMT_COMPILE("{}-headers"), pkg));
-    }
+    std::vector<std::string> pkg_list(kernel_packages.begin(), kernel_packages.end());
     if (is_root_on_zfs) {
-        pkg_list.insert(pkg_list.cend(), {"zfs-utils"});
+        const auto is_zfs_kernel = [](const std::string& pkg) { return pkg.starts_with("linux-cachyos") && !pkg.ends_with("-headers"); };
+        pkg_list.append_range(kernel_packages
+            | std::ranges::views::filter(is_zfs_kernel)
+            | std::ranges::views::transform([](const std::string& pkg) { return fmt::format(FMT_COMPILE("{}-zfs"), pkg); })
+            | std::ranges::to<std::vector<std::string>>());
+        pkg_list.emplace_back("zfs-utils");
     }
     if (is_root_on_bcachefs) {
-        pkg_list.insert(pkg_list.cend(), {"bcachefs-tools"});
+        pkg_list.emplace_back("bcachefs-tools");
     }
 
     auto base_net_profs = load_net_profiles_as(net_profile_info, profile::parse_base_profiles);
@@ -156,17 +131,10 @@ auto get_pkglist_base(std::string_view packages, std::string_view root_filesyste
         return std::nullopt;
     }
 
-    if (server_mode == 0) {
-        if (is_root_on_btrfs) {
-            pkg_list.insert(pkg_list.cend(), {"snapper", "btrfs-assistant-git"});
-        }
-        pkg_list.insert(pkg_list.cend(),
-            base_net_profs->base_desktop_packages.begin(),
-            base_net_profs->base_desktop_packages.end());
+    if (!server_mode && is_root_on_btrfs) {
+        pkg_list.insert(pkg_list.cend(), {"snapper", "btrfs-assistant-git"});
     }
-    pkg_list.insert(pkg_list.cend(),
-        base_net_profs->base_packages.begin(),
-        base_net_profs->base_packages.end());
+    pkg_list.append_range(base_net_profs->base_packages);
 
     // Dynamically add CPU-specific microcode package
     const auto cpu_vendor = cpu::get_cpu_vendor();
@@ -180,36 +148,22 @@ auto get_pkglist_base(std::string_view packages, std::string_view root_filesyste
 }
 
 auto get_pkglist_desktop(std::string_view desktop_env, NetProfileInfo net_profile_info) noexcept -> std::optional<std::vector<std::string>> {
-    auto desktop_net_profs = load_net_profiles_as(net_profile_info, profile::parse_desktop_profiles);
-    if (!desktop_net_profs) {
+    auto groups = load_net_profiles_as(net_profile_info, profile::parse_netinstall_groups);
+    if (!groups) {
         return std::nullopt;
     }
-
+    const auto group = std::ranges::find(*groups, desktop_env, &profile::NetinstallGroup::desktop);
+    if (group == groups->end()) {
+        spdlog::warn("net profiles: no netinstall group for desktop '{}'", desktop_env);
+        return std::make_optional<std::vector<std::string>>();
+    }
     std::vector<std::string> pkg_list{};
-
-    const auto append_profile_packages = [&](std::string_view name) noexcept {
-        auto profile = std::ranges::find(*desktop_net_profs, name, &profile::DesktopProfile::profile_name);
-        if (profile == desktop_net_profs->end()) {
-            spdlog::warn("net profiles: desktop.{} profile not found. skipping..", name);
-            return;
-        }
-        pkg_list.insert(pkg_list.cend(), profile->packages.begin(), profile->packages.end());
+    const auto collect = [&pkg_list](this const auto& self, const profile::NetinstallGroup& node) -> void {
+        pkg_list.append_range(node.packages);
+        std::ranges::for_each(node.subgroups, self);
     };
-
-    bool needed_xorg{};
-    for (const auto& [keyword, needs_xorg] : kDesktopMatches) {
-        if (std::ranges::search(desktop_env, keyword).empty()) {
-            continue;
-        }
-        append_profile_packages(keyword);
-        needed_xorg = needed_xorg || needs_xorg;
-    }
-
-    if (needed_xorg) {
-        append_profile_packages("xorg"sv);
-    }
-
-    return std::make_optional<std::vector<std::string>>(pkg_list);
+    collect(*group);
+    return std::make_optional(std::move(pkg_list));
 }
 
 auto get_netinstall_groups(NetProfileInfo net_profile_info) noexcept -> std::optional<std::vector<profile::NetinstallGroup>> {

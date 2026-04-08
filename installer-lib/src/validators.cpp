@@ -1,4 +1,5 @@
 #include "cachyos/validators.hpp"
+#include "cachyos/installer_data.hpp"
 
 // import gucc
 #include "gucc/memory.hpp"
@@ -40,6 +41,9 @@ auto validate_hostname(std::string_view hostname) noexcept -> std::expected<void
     if (hostname.empty()) {
         return std::unexpected("hostname is empty"s);
     }
+    if (std::ranges::contains(data::forbidden_hostnames, hostname)) {
+        return std::unexpected(fmt::format(FMT_COMPILE("hostname '{}' is reserved"), hostname));
+    }
     if (hostname.size() > kHostNameMax) {
         return std::unexpected(fmt::format(FMT_COMPILE("hostname is longer than {} characters"), kHostNameMax));
     }
@@ -62,8 +66,6 @@ auto validate_hostname(std::string_view hostname) noexcept -> std::expected<void
 
 auto validate_username(std::string_view username) noexcept -> std::expected<void, std::string> {
     static constexpr std::size_t kUserNameMax = 32;
-    // accounts from filesystem
-    static constexpr std::array kTaken{"root"sv, "bin"sv, "daemon"sv, "mail"sv, "ftp"sv, "http"sv, "nobody"sv};
 
     if (username.empty()) {
         return std::unexpected("username is empty"s);
@@ -77,8 +79,26 @@ auto validate_username(std::string_view username) noexcept -> std::expected<void
     if (!ctre::match<"[a-z_][a-z0-9_\\-]*[$]?">(username)) {
         return std::unexpected("username may only contain a-z, 0-9, '_', '-' and a trailing '$'"s);
     }
-    if (std::ranges::contains(kTaken, username)) {
+    if (std::ranges::contains(data::forbidden_logins, username)) {
         return std::unexpected(fmt::format(FMT_COMPILE("username '{}' is reserved by the base system"), username));
+    }
+    return {};
+}
+
+auto validate_password(std::string_view password) noexcept -> std::expected<void, std::string> {
+    // calamares users.conf passwordRequirements.minLength
+    static constexpr std::size_t kPasswordMin = 4;
+
+    if (password.size() < kPasswordMin) {
+        return std::unexpected(fmt::format(FMT_COMPILE("password is shorter than {} characters"), kPasswordMin));
+    }
+    return {};
+}
+
+auto validate_full_name(std::string_view full_name) noexcept -> std::expected<void, std::string> {
+    // useradd -c refuses these; they would break the passwd line
+    if (full_name.find_first_of(":\n"sv) != std::string_view::npos) {
+        return std::unexpected("full name may not contain ':' or a line break"s);
     }
     return {};
 }

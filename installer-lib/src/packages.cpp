@@ -1,4 +1,5 @@
 #include "cachyos/packages.hpp"
+#include "cachyos/package_resolution.hpp"
 #include "detail/result.hpp"
 
 // import gucc
@@ -19,7 +20,7 @@
 #include "gucc/string_utils.hpp"
 #include "gucc/systemd_services.hpp"
 
-#include <algorithm>    // for ranges::find
+#include <algorithm>    // for ranges::find, ranges::contains
 #include <expected>     // for unexpected
 #include <filesystem>   // for exists
 #include <string>       // for string
@@ -29,6 +30,7 @@
 
 #include <fmt/compile.h>
 #include <fmt/format.h>
+#include <fmt/ranges.h>
 #include <spdlog/spdlog.h>
 
 using namespace std::string_view_literals;
@@ -98,36 +100,54 @@ auto make_initcpio_config(const InstallContext& ctx, std::string_view root_files
     };
 }
 
-void collect_group_packages(const gucc::profile::NetinstallGroup& group, std::vector<std::string>& out) noexcept {
-    out.insert(out.cend(), group.packages.cbegin(), group.packages.cend());
-    for (const auto& sub : group.subgroups) {
-        collect_group_packages(sub, out);
+void drop_excluded(std::vector<std::string>& packages, const InstallContext& ctx) noexcept {
+    std::erase_if(packages, [&ctx](const std::string& pkg) { return std::ranges::contains(ctx.excluded_packages, pkg); });
+}
+
+// Calamares getTargetPlatform: the live ISO's /etc/edition-tag
+auto target_platform(const InstallContext& ctx) noexcept -> std::string {
+    if (ctx.server_mode) {
+        return "server";
     }
+    static constexpr auto kEditionTag = "/etc/edition-tag"sv;
+    if (std::error_code ec{}; !std::filesystem::exists(kEditionTag, ec)) {
+        return "desktop";
+    }
+    const auto tag      = gucc::file_utils::read_whole_file(kEditionTag);
+    const auto platform = gucc::utils::trim(tag.substr(0, tag.find('\n')));
+    return platform.empty() ? std::string{"desktop"} : std::string{platform};
+}
+
+auto resolve_for(const InstallContext& ctx, std::string_view locale) noexcept
+    -> std::expected<cachyos::installer::ResolvedPackages, std::string> {
+    auto groups = gucc::package::get_netinstall_groups(make_net_profs_info(ctx));
+    if (!groups) {
+        return std::unexpected("failed to load netinstall groups");
+    }
+    const auto selection = cachyos::installer::package_selection(ctx, locale);
+    if (!selection.desktop.empty() && !std::ranges::contains(*groups, selection.desktop, &gucc::profile::NetinstallGroup::desktop)) {
+        return std::unexpected(fmt::format(FMT_COMPILE("no netinstall group for desktop '{}'"), selection.desktop));
+    }
+    auto resolved = cachyos::installer::resolve_package_set(*groups, selection);
+    for (const auto& name : resolved.unknown_groups) {
+        spdlog::warn("netinstall group '{}' not found. skipping", name);
+    }
+    return resolved;
 }
 
 }  // namespace
 
 namespace cachyos::installer {
 
-auto resolve_netinstall_packages(const InstallContext& ctx) noexcept -> std::vector<std::string> {
-    std::vector<std::string> packages{};
-    if (ctx.netinstall_groups.empty()) {
-        return packages;
-    }
-    auto groups = gucc::package::get_netinstall_groups(make_net_profs_info(ctx));
-    if (!groups) {
-        spdlog::warn("could not load netinstall groups");
-        return packages;
-    }
-    for (const auto& name : ctx.netinstall_groups) {
-        const auto found = std::ranges::find(*groups, name, &gucc::profile::NetinstallGroup::name);
-        if (found == groups->end()) {
-            spdlog::warn("netinstall group '{}' not found. skipping", name);
-            continue;
-        }
-        collect_group_packages(*found, packages);
-    }
-    return packages;
+auto package_selection(const InstallContext& ctx, std::string_view locale) noexcept -> PackageSelection {
+    return {
+        .platform          = target_platform(ctx),
+        .locale            = std::string{locale},
+        .desktop           = ctx.server_mode ? std::string{} : ctx.desktop,
+        .netinstall_groups = ctx.netinstall_groups,
+        .excluded_packages = ctx.excluded_packages,
+        .kernel            = ctx.kernel,
+    };
 }
 
 auto install_base(const InstallContext& ctx) noexcept
@@ -137,12 +157,16 @@ auto install_base(const InstallContext& ctx) noexcept
     // Get the root filesystem type
     const auto& root_filesystem = gucc::fs::utils::get_mountpoint_fs(mountpoint);
 
-    // Fetch base package list
-    const auto net_profs_info = make_net_profs_info(ctx);
-    auto pkg_list             = gucc::package::get_pkglist_base(ctx.kernel, root_filesystem, ctx.server_mode, net_profs_info);
+    // the locale only matters for `$LOCALE` packages, never kernels
+    const auto resolved = resolve_for(ctx, {});
+    if (!resolved) {
+        return std::unexpected(resolved.error());
+    }
+    auto pkg_list = gucc::package::get_pkglist_base(resolved->kernels, root_filesystem, ctx.server_mode, make_net_profs_info(ctx));
     if (!pkg_list.has_value()) {
         return std::unexpected("failed to get base package list");
     }
+    drop_excluded(*pkg_list, ctx);
     const auto& base_pkgs = gucc::utils::join(*pkg_list, ' ');
     spdlog::info("Preparing for pkgs to install: '{}'", base_pkgs);
 
@@ -171,21 +195,34 @@ auto install_base(const InstallContext& ctx) noexcept
     return {};
 }
 
-auto install_desktop_packages(std::string_view desktop, const InstallContext& ctx) noexcept
+auto install_netinstall(std::vector<std::string> extra, std::string_view locale, const InstallContext& ctx) noexcept
     -> std::expected<void, std::string> {
-    const auto net_profs_info = make_net_profs_info(ctx);
-    auto pkg_list             = gucc::package::get_pkglist_desktop(desktop, net_profs_info);
-    if (!pkg_list.has_value()) {
-        return std::unexpected("failed to get desktop package list");
+    auto resolved = resolve_for(ctx, locale);
+    if (!resolved) {
+        return std::unexpected(std::move(resolved).error());
     }
-    return install_with_netinstall(std::move(*pkg_list), ctx);
-}
 
-auto install_with_netinstall(std::vector<std::string> packages, const InstallContext& ctx) noexcept
-    -> std::expected<void, std::string> {
-    packages.append_range(resolve_netinstall_packages(ctx));
-    spdlog::info("Preparing for pkgs to install: '{}'", gucc::utils::join(packages, ' '));
-    return install_packages(packages, ctx.mountpoint, ctx.hostcache);
+    extra.append_range(resolved->critical);
+    spdlog::info("Preparing for pkgs to install: '{}'", gucc::utils::join(extra, ' '));
+    if (auto res = install_packages(extra, ctx.mountpoint, ctx.hostcache); !res) {
+        return res;
+    }
+
+    // Calamares try_install: whatever the repos lack is skipped, a failing pass only warns
+    auto optional = std::move(resolved->optional);
+    if (const auto available = gucc::pacman::sync_packages(ctx.mountpoint)) {
+        const auto missing = [&available](const std::string& pkg) { return !std::ranges::contains(*available, pkg); };
+        if (const auto skipped = optional | std::ranges::views::filter(missing) | std::ranges::to<std::vector<std::string>>(); !skipped.empty()) {
+            spdlog::warn("skipping optional packages missing from the repos: '{}'", fmt::join(skipped, " "));
+        }
+        std::erase_if(optional, missing);
+    } else {
+        spdlog::warn("could not list the sync databases, trying every optional package");
+    }
+    if (auto res = install_packages(optional, ctx.mountpoint, ctx.hostcache); !res) {
+        spdlog::warn("optional packages: {}", res.error());
+    }
+    return {};
 }
 
 auto configure_desktop_extras(const InstallContext& ctx) noexcept
@@ -208,14 +245,6 @@ auto configure_desktop_extras(const InstallContext& ctx) noexcept
     }
 
     return {};
-}
-
-auto install_desktop(std::string_view desktop, const InstallContext& ctx) noexcept
-    -> std::expected<void, std::string> {
-    if (auto res = install_desktop_packages(desktop, ctx); !res) {
-        return res;
-    }
-    return configure_desktop_extras(ctx);
 }
 
 auto install_packages(const std::vector<std::string>& packages,
@@ -288,19 +317,32 @@ auto enable_services(const InstallContext& ctx) noexcept
 }
 
 // TODO(vnepogodin): should be moved to own file at all
-auto init_server_profile(InstallContext& ctx) noexcept
-    -> std::expected<void, std::string> {
-    if (ctx.server_profile.empty()) {
-        return {};
-    }
-
+auto fetch_server_profiles(const InstallContext& ctx) noexcept
+    -> std::expected<gucc::profile::ServerProfiles, std::string> {
     const auto content = gucc::fetch::fetch_file_from_url(ctx.server_profiles_url, ctx.server_profiles_fallback_url);
     if (!content) {
         return std::unexpected(fmt::format(FMT_COMPILE("could not fetch server profiles from '{}' (fallback '{}')"),
             ctx.server_profiles_url, ctx.server_profiles_fallback_url));
     }
 
-    auto profiles = lift(gucc::profile::parse_server_profiles(*content), "invalid server profiles doc");
+    // toml tables come back sorted by id; unlisted profiles go last
+    return lift(gucc::profile::parse_server_profiles(*content), "invalid server profiles doc")
+        .transform([](gucc::profile::ServerProfiles&& profiles) {
+            const auto& order = profiles.profile_order;
+            std::ranges::stable_sort(profiles.profiles, {}, [&order](const gucc::profile::ServerProfile& profile) {
+                return std::ranges::distance(order.begin(), std::ranges::find(order, profile.id));
+            });
+            return std::move(profiles);
+        });
+}
+
+auto init_server_profile(InstallContext& ctx) noexcept
+    -> std::expected<void, std::string> {
+    if (ctx.server_profile.empty()) {
+        return {};
+    }
+
+    auto profiles = fetch_server_profiles(ctx);
     if (!profiles) {
         return std::unexpected(std::move(profiles).error());
     }

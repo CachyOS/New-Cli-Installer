@@ -3,6 +3,7 @@
 #include "gucc/io_utils.hpp"
 #include "gucc/string_utils.hpp"
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -33,9 +34,63 @@ auto write_config(std::string_view dir, std::string_view filename, std::string_v
     return {};
 }
 
+enum class XkbSection : std::uint8_t {
+    None,
+    Model,
+    Layout,
+    Variant,
+};
+
+auto xkb_section(std::string_view header) noexcept -> XkbSection {
+    if (header == "model"sv) {
+        return XkbSection::Model;
+    }
+    if (header == "layout"sv) {
+        return XkbSection::Layout;
+    }
+    if (header == "variant"sv) {
+        return XkbSection::Variant;
+    }
+    return XkbSection::None;
+}
+
 }  // namespace
 
 namespace gucc::keyboard {
+
+auto parse_xkb_rules(std::string_view content) noexcept -> XkbRules {
+    XkbRules rules{};
+    auto section = XkbSection::None;
+    for (const auto line : utils::nonblank_lines(content)) {
+        if (line.starts_with('!')) {
+            section = xkb_section(utils::trim(line.substr(1)));
+            continue;
+        }
+        // `  name   description`; variant descriptions are `layout: text`
+        const auto name        = utils::first_field(line);
+        const auto description = utils::trim(line.substr(name.size()));
+        switch (section) {
+        case XkbSection::Model:
+            rules.models.emplace_back(std::string{name}, std::string{description});
+            break;
+        case XkbSection::Layout:
+            rules.layouts.emplace_back(std::string{name}, std::string{description});
+            break;
+        case XkbSection::Variant:
+            if (const auto parts = utils::split_once(description, ':')) {
+                rules.variants.emplace_back(std::string{parts->first}, std::string{name}, std::string{utils::trim(parts->second)});
+            }
+            break;
+        case XkbSection::None:
+            break;
+        }
+    }
+    return rules;
+}
+
+auto get_xkb_rules() noexcept -> XkbRules {
+    return parse_xkb_rules(file_utils::read_whole_file("/usr/share/X11/xkb/rules/base.lst"sv));
+}
 
 auto make_vconsole_conf(std::string_view keymap, std::optional<std::string_view> font) noexcept -> std::string {
     auto out = fmt::format(FMT_COMPILE("KEYMAP={}\n"), keymap);

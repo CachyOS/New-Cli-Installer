@@ -1,7 +1,8 @@
+schema = 2
+
 [base-packages]
-# should be equal to pacstrap module in GUI installer
+# equal to Calamares pacstrap.conf basePackages; everything else is a [[netinstall.group]]
 packages = [
-  # from pacstrap/CachyOS Required
   "base",
   "base-devel",
   "btrfs-progs",
@@ -21,7 +22,6 @@ packages = [
   "exfatprogs",
   "f2fs-tools",
   "inetutils",
-  "iptables-nft",
   "jfsutils",
   "less",
   "linux-firmware",
@@ -34,6 +34,7 @@ packages = [
   "chwd",
   "mkinitcpio",
   "netctl",
+  "os-prober",
   "perl",
   "python",
   "s-nail",
@@ -43,11 +44,91 @@ packages = [
   "usbutils",
   "which",
   "xfsprogs",
+]
 
-  # we use networkmanager
+[services]
+# Base services enabled for ALL installs (server + desktop), sshd is dropped for desktops.
+# Server-only units (haveged, ufw) come from server-profiles.toml [server.base].
+# urgent = required (failure is fatal), non-urgent = optional (skip if missing)
+units = [
+  { name = "NetworkManager", action = "enable", urgent = true },
+  { name = "fstrim.timer", action = "enable" },
+  { name = "systemd-timesyncd", action = "enable" },
+  { name = "sshd", action = "enable" },
+  { name = "pacman-init", action = "disable" },
+]
+
+[services.desktop]
+# Additional services for desktop installs only, matches calamares services-systemd.conf.
+# ufw is enabled by the firewall setup, not here.
+units = [
+  { name = "bluetooth", action = "enable" },
+  { name = "cups", action = "enable" },
+  { name = "avahi-daemon", action = "enable" },
+  { name = "firewalld", action = "enable" },
+  { name = "vboxservice", action = "enable" },
+  { name = "vmtoolsd", action = "enable" },
+  { name = "vmware-vmblock-fuse", action = "enable" },
+  { name = "arch-update.timer", action = "enable", user = true },
+  { name = "arch-update-tray.service", action = "enable", user = true },
+]
+
+# mirrors cachyos-calamares netinstall.yaml; `desktop` maps a desktop id to its group,
+# `kernels` marks the set an explicit kernel choice replaces, `icon`/`bundle` are GUI cards
+[[netinstall.group]]
+name = "CachyOS required (hidden)"
+description = "needed CachyOS packages"
+hidden = true
+selected = true
+critical = true
+packages = [
+  "cachyos-hooks",
+  "cachyos-keyring",
+  "cachyos-mirrorlist",
+  "cachyos-v3-mirrorlist",
+  "cachyos-v4-mirrorlist",
+  "cachyos-rate-mirrors",
+  "chwd",
+]
+
+[[netinstall.group]]
+name = "CachyOS kernels (hidden)"
+description = "CachyOS kernels to install"
+kernels = true
+platform = "desktop"
+hidden = true
+selected = true
+critical = true
+packages = [
+  "linux-cachyos",
+  "linux-cachyos-headers",
+  "linux-cachyos-lts",
+  "linux-cachyos-lts-headers",
+]
+
+[[netinstall.group]]
+name = "CachyOS kernels (hidden/handheld)"
+description = "CachyOS kernels to install (Handheld)"
+kernels = true
+platform = "handheld"
+hidden = true
+selected = true
+critical = true
+packages = [
+  "linux-cachyos-deckify",
+  "linux-cachyos-deckify-headers",
+]
+
+# not in Calamares (no server platform there): what the old CLI base gave servers
+[[netinstall.group]]
+name = "CachyOS server base (hidden)"
+description = "Networking and console tools for servers"
+platform = "server"
+hidden = true
+selected = true
+critical = true
+packages = [
   "networkmanager",
-
-  # some useful apps which we want to have available in CLI base
   "btop",
   "duf",
   "rsync",
@@ -56,28 +137,46 @@ packages = [
   "micro",
   "nano",
   "vim",
-  "openssh"
+  "openssh",
 ]
 
-[base-packages.desktop]
-# TODO(vnepogodin): refactor "subcategories" into recursive table, e.g [base-packages.desktop.fonts] etc
-# should be equal to "Base-devel + Common packages" and "CachyOS Packages" in netinstall module
+[[netinstall.group]]
+name = "CachyOS Packages"
+description = "needed CachyOS packages"
+hidden = false
+selected = true
+critical = true
 packages = [
-  # plymouth boot splash
-  "plymouth",
-  "cachyos-plymouth-bootanimation",
-
-  # from "CachyOS Packages" & "Shell configuration"
-  "cachyos-fish-config",
-  "cachyos-zsh-config",
   "cachyos-hello",
   "cachyos-kernel-manager",
   "cachyos-packageinstaller",
   "cachyos-settings",
   "cachyos-micro-settings",
   "cachyos-wallpapers",
+]
 
-  # from "Network"
+[[netinstall.group]]
+name = "CachyOS shell configuration"
+description = "Shell packages for CachyOS"
+hidden = false
+selected = true
+packages = [
+  "cachyos-fish-config",
+  "cachyos-zsh-config",
+]
+
+[[netinstall.group]]
+name = "Base-devel + Common packages"
+description = "Recommended. Don't change unless you know what you're doing (generic)."
+hidden = false
+selected = true
+critical = true
+
+[[netinstall.group.subgroup]]
+name = "Network"
+description = "Network apps drivers and tools"
+selected = true
+packages = [
   "dnsmasq",
   "dnsutils",
   "ethtool",
@@ -90,26 +189,52 @@ packages = [
   "wpa_supplicant",
   "wireless-regdb",
   "xl2tpd",
+]
 
-  # from "firewall"
+[[netinstall.group.subgroup]]
+name = "firewall"
+description = "Firewall support"
+platform = "desktop"
+selected = true
+packages = [
   "ufw",
+  "ufw-extras",
+]
 
-  # from "bluetooth"
-  "bluez", "bluez-hid2hci", "bluez-libs", "bluez-utils", "bluez-obex",
+[[netinstall.group.subgroup]]
+name = "bluetooth"
+description = "Bluetooth support"
+selected = true
+packages = [
+  "bluez",
+  "bluez-hid2hci",
+  "bluez-libs",
+  "bluez-utils",
+  "bluez-obex",
+]
 
-  # from "packages management"
+[[netinstall.group.subgroup]]
+name = "packages management"
+description = "Packages tools"
+selected = true
+packages = [
   "pacman-contrib",
   "pkgfile",
   "rebuild-detector",
   "reflector",
-  "paru",
-  "octopi",
+  "shelly",
+]
 
-  # from "desktop integration"
+[[netinstall.group.subgroup]]
+name = "desktop integration"
+description = "Useful helper tools and libs for desktop usage"
+selected = true
+packages = [
   "accountsservice",
   "bash-completion",
   "ffmpegthumbnailer",
   "gst-libav",
+  "gst-plugin-dav1d",
   "gst-plugin-pipewire",
   "gst-plugins-bad",
   "gst-plugins-ugly",
@@ -121,16 +246,26 @@ packages = [
   "vlc-plugins-all",
   "xdg-user-dirs",
   "xdg-utils",
+]
 
-  # from "filesystem"
+[[netinstall.group.subgroup]]
+name = "filesystem"
+description = "Filesystem tools and apps"
+selected = true
+packages = [
   "efitools",
   "nfs-utils",
   "nilfs-utils",
   "smartmontools",
   "unrar",
   "unzip",
+]
 
-  # from "fonts"
+[[netinstall.group.subgroup]]
+name = "fonts"
+description = "CachyOS font selection"
+selected = true
+packages = [
   "awesome-terminal-fonts",
   "noto-fonts-emoji",
   "cantarell-fonts",
@@ -141,8 +276,13 @@ packages = [
   "ttf-opensans",
   "ttf-meslo-nerd",
   "noto-fonts-cjk",
+]
 
-  # from "audio"
+[[netinstall.group.subgroup]]
+name = "audio"
+description = "Audio handling tools apps and libs"
+selected = true
+packages = [
   "alsa-firmware",
   "alsa-plugins",
   "alsa-utils",
@@ -150,8 +290,14 @@ packages = [
   "pipewire-pulse",
   "wireplumber",
   "pipewire-alsa",
+  "realtime-privileges",
+]
 
-  # from "hardware"
+[[netinstall.group.subgroup]]
+name = "hardware"
+description = "Hardware support libs and firmware"
+selected = true
+packages = [
   "dmidecode",
   "dmraid",
   "hdparm",
@@ -162,14 +308,23 @@ packages = [
   "mtools",
   "sg3_utils",
   "sof-firmware",
+]
 
-  # from "power"
-  "cpupower", "power-profiles-daemon", "upower",
+[[netinstall.group.subgroup]]
+name = "power"
+description = "Powermanagement support"
+selected = true
+packages = [
+  "cpupower",
+  "power-profiles-daemon",
+  "upower",
+]
 
-  # from "Firefox and language package"
-  "firefox",
-
-  # from "Some applications selection"
+[[netinstall.group.subgroup]]
+name = "Some applications selection"
+description = "General tools and applications"
+selected = true
+packages = [
   "alacritty",
   "btop",
   "duf",
@@ -189,47 +344,32 @@ packages = [
   "micro",
   "nano",
   "vim",
-  "openssh"
+  "openssh",
 ]
 
-[services]
-# Base services enabled for ALL installs (server + desktop)
-# urgent = required (failure is fatal), non-urgent = optional (skip if missing)
-units = [
-  { name = "NetworkManager", action = "enable", urgent = true },
-  { name = "fstrim.timer", action = "enable" },
-  { name = "systemd-timesyncd", action = "enable" },
-  { name = "sshd", action = "enable" },
-  { name = "apparmor", action = "enable" },
-  { name = "haveged", action = "enable" },
-  { name = "cronie", action = "enable" },
-  { name = "pacman-init", action = "disable" },
-]
-
-[services.desktop]
-# Additional services for desktop installs only
-units = [
-  { name = "bluetooth", action = "enable" },
-  { name = "cups", action = "enable" },
-  { name = "avahi-daemon", action = "enable" },
-  { name = "ModemManager", action = "enable" },
-  { name = "tlp", action = "enable" },
-  { name = "ufw", action = "enable" },
-  { name = "firewalld", action = "enable" },
-  { name = "vboxservice", action = "enable" },
-  { name = "vmtoolsd", action = "enable" },
-  { name = "vmware-vmblock-fuse", action = "enable" },
-  { name = "arch-update.timer", action = "enable", user = true },
-  { name = "arch-update-tray.service", action = "enable", user = true },
-]
-
-[desktop.kde]
-# should be equal to netinstall KDE section group in GUI installer
+[[netinstall.group]]
+name = "KDE-Desktop"
+description = "KDE-Plasma Desktop - Simple by default, powerful when needed."
+"description[de]" = "Nutze Plasma, um im Internet zu surfen, mit Kollegen, Freunden und Familie in Kontakt zu bleiben, Verwalte deine Dateien, genieße Musik und Video und sei kreativ und produktiv bei der Arbeit. Tu das alles in einer schönen Umgebung, die sich Deinen Bedürfnissen anpasst, und mit der Sicherheit, dem Schutz der Privatsphäre und dem Seelenfrieden, den die beste Freie Open-Source-Software zu bieten hat."
+"description[fr]" = "Utilisez Plasma pour surfer sur le web, rester en contact avec ses collègues, ses amis et sa famille, manager ses fichiers, profiter de sa musique et de ses vidéos et être créatif et productif au travail. Faites tout cela dans un bel environnement s'adaptant à vos besoins et vous offrant une meilleure sécurité, la protection de votre vie privé et une tranquillité d'esprit."
+"description[it]" = "Usa Plasma per navigare sul web; tieniti in contatto con colleghi, amici e famiglia; gestisci i tuoi file, goditi musica e video; e diventa creativo e produttivo al lavoro. Fai tutto questo in un bellissimo ambiente che si adatta alle tue esigenze, e con la sicurezza, la protezione della privacy e la tranquillità che il miglior software libero open source ha da offrire."
+"description[es]" = "Use Plasma para navegar por la web; manténgase en contacto con sus colegas, amigos y familiares; administre sus archivos, disfrute de música y vídeos; y sea creativo y productivo durante el trabajo. Haga todo esto en un agradable entorno que se adapta a sus necesidades con seguridad, protección de su privacidad y con la tranquilidad que le proporciona el mejor software libre de código abierto."
+"description[pt_BR]" = "Use o Plasma para navegar na internet; mantenha-se em contato com colegas, amigos e familiares; gerencie seus arquivos, curta músicas e vídeos; e seja criativo e produtivo no trabalho. Faça tudo isso em um ambiente bonito que se adapta às suas necessidades, com a segurança, a proteção de privacidade e a tranquilidade que o melhor Software Livre e de Código Aberto pode oferecer."
+"description[ru]" = "Используйте Plasma для серфинга в Интернете; поддерживайте связь с коллегами, друзьями и семьей; управляйте своими файлами, наслаждайтесь музыкой и видео; и проявляйте творческий подход и продуктивность на работе. Делайте все это в прекрасной среде, которая адаптируется к вашим потребностям, и с безопасностью, защитой конфиденциальности и спокойствием, которые может предложить лучшее бесплатное программное обеспечение с открытым исходным кодом."
+"description[zh_CN]" = "您可以使用 Plasma 桌面环境轻松浏览网页，与同事、朋友和家人保持联系，管理文件，欣赏音乐和视频，并在工作中发挥创意和提高效率。 Plasma 是自由开源软件界的明星产品，它的界面美观、安全可靠、尊重隐私且可按需定制，让您可以安心愉悦地每日使用。"
+"description[ja]" = "Plasma を使ってネットサーフィンをしたり、同僚や友人、家族と連絡を取ったり、ファイルを管理したり、音楽やビデオを楽しんだり、仕事で創造性や生産性を発揮することができます。そのすべてを、あなたのニーズに合わせた美しい環境と、最高のフリー・オープンソース・ソフトウェアが提供する安全性、プライバシー保護、安心感の中で行うことができるのです。"
+desktop = "kde"
+hidden = false
+selected = false
+critical = true
 packages = [
   "ark",
   "bluedevil",
   "breeze-gtk",
+  "cachy-update",
+  "cachyos-emerald-kde-theme-git",
   "cachyos-kde-settings",
+  "cachyos-nord-kde-theme-git",
   "char-white",
   "dolphin",
   "ffmpegthumbs",
@@ -259,15 +399,280 @@ packages = [
   "plasma-pa",
   "plasma-systemmonitor",
   "plasma-thunderbolt",
-  "plymouth-kcm",
   "powerdevil",
   "plasma-login-manager",
   "spectacle",
-  "xsettingsd"
+  "tesseract-data-eng",
+  "xsettingsd",
 ]
 
-[desktop.xfce]
-# should be equal to netinstall xfce section group in GUI installer
+[[netinstall.group]]
+name = "CachyOS Handhelds"
+description = "Basic packages for handhelds"
+platform = "handheld"
+hidden = false
+selected = true
+critical = true
+packages = [
+  "cachyos-handheld",
+  "plasma-keyboard",
+  "v4l-utils",
+]
+
+[[netinstall.group]]
+name = "GNOME-Desktop"
+description = "GNOME desktop environment - designed to put you in control and get things done."
+"description[de]" = "Erledigen Sie Ihre Aufgaben mit Leichtigkeit, Komfort und Kontrolle. GNOME ist eine einfache und elegante Art und Weise, Ihren Computer zu benutzen, und wurde entwickelt, um Ihnen das bestmögliche Computererlebnis zu bieten."
+"description[fr]" = "Réalisez vos tâches avec facilité, confort et contrôle. Une façon simple et élégante d'utiliser votre ordinateur, GNOME est conçu pour vous aider à avoir la meilleure expérience informatique possible."
+"description[it]" = "Fai le cose con facilità, comodità e controllo. Un modo semplice ed elegante di usare il tuo computer, GNOME è progettato per aiutarti ad avere la migliore esperienza informatica possibile."
+"description[es]" = "Haga las cosas con facilidad, comodidad y control. Una forma fácil y elegante de usar su ordenador, GNOME está diseñado para ayudarle a tener la mejor experiencia informática posible."
+"description[pt_BR]" = "Realize suas tarefas com facilidade, conforto e controle. O GNOME oferece uma maneira simples e elegante de usar seu computador e foi projetado para proporcionar a melhor experiência possível."
+"description[ru]" = "Делайте все с легкостью, комфортом и контролем. Простой и элегантный способ использования компьютера, GNOME создан для того, чтобы помочь вам получить наилучшие впечатления от работы на компьютере."
+"description[zh_CN]" = "以轻松、舒适和控制的方式完成事情。作为使用计算机的一种简单而优雅的方式，GNOME被设计用来帮助您获得最佳的计算体验。"
+"description[ja]" = "簡単で、快適で、コントロールしやすい。コンピュータを使うための簡単でエレガントな方法である GNOME は、あなたが可能な限り最高のコンピュータ体験をできるように設計されています。"
+desktop = "gnome"
+platform = "desktop"
+hidden = false
+selected = false
+critical = true
+packages = [
+  "cachyos-gnome-settings",
+  "cachy-update",
+  "fwupd",
+  "gdm",
+  "gnome-text-editor",
+  "gnome-backgrounds",
+  "ptyxis",
+  "gnome-control-center",
+  "gnome-keyring",
+  "gnome-shell",
+  "gnome-tweaks",
+  "libnma",
+  "sushi",
+]
+
+[[netinstall.group.subgroup]]
+name = "GNOME Apps"
+description = "Additional software from the GNOME project"
+critical = false
+packages = [
+  "papers",
+  "loupe",
+  "file-roller",
+  "simple-scan",
+  "gnome-disk-utility",
+  "gnome-power-manager",
+  "gnome-calculator",
+  "resources",
+  "baobab",
+  "malcontent",
+  "showtime",
+  "decibels",
+  "snapshot",
+  "gvfs-afc",
+  "gvfs-nfs",
+  "gvfs-smb",
+  "gvfs-gphoto2",
+  "gvfs-mtp",
+  "gvfs-dnssd",
+]
+
+[[netinstall.group]]
+name = "Cosmic"
+description = "Linux desktop, which provides an environment that features advanced functionality and a responsive design."
+"description[de]" = "Insgesamt ist COSMIC eine umfassende Betriebssystem-GUI (grafische Benutzeroberfläche), die erweiterte Funktionalitäten und ein reaktionsschnelles Design bietet. Seine modulare Architektur ist speziell darauf ausgelegt, die Erstellung einzigartiger, markenspezifischer Benutzererfahrungen zu erleichtern."
+"description[fi]" = "Kaiken kaikkiaan COSMIC on kattava käyttöjärjestelmän graafinen käyttöliittymä (GUI), joka tarjoaa edistyneitä toimintoja ja reagoivan suunnittelun. Sen modulaarinen arkkitehtuuri on erityisesti suunniteltu helpottamaan ainutlaatuisten, brändättyjen käyttäjäkokemusten luomista."
+"description[fr]" = "Dans l'ensemble, COSMIC est un environnement de système d'exploitation GUI (interface graphique utilisateur) complet qui offre des fonctionnalités avancées et un design réactif. Son architecture modulaire est spécialement conçue pour faciliter la création d'expériences utilisateur uniques et de marque."
+"description[it]" = "Nel complesso, COSMIC è un ambiente GUI (interfaccia grafica utente) per sistemi operativi completo che offre funzionalità avanzate e un design reattivo. La sua architettura modulare è specificamente progettata per facilitare la creazione di esperienze utente uniche e personalizzate."
+"description[es]" = "En su conjunto, COSMIC es un entorno de sistema operativo GUI (interfaz gráfica de usuario) integral que presenta funcionalidades avanzadas y un diseño receptivo. Su arquitectura modular está específicamente diseñada para facilitar la creación de experiencias de usuario únicas y de marca."
+"description[ru]" = "В целом, COSMIC — это комплексная среда операционной системы с графическим интерфейсом пользователя (GUI), которая обладает расширенными функциями и отзывчивым дизайном. Его модульная архитектура специально разработана для облегчения создания уникальных, брендированных пользовательских интерфейсов."
+"description[zh_CN]" = "总体而言，COSMIC 是一个全面的操作系统 GUI（图形用户界面）环境，具有高级功能和响应式设计。其模块化架构专为轻松创建独特的品牌用户体验而设计。"
+"description[ja]" = "全体として、COSMIC は高度な機能と応答性の高いデザインを備えた包括的なオペレーティング システム GUI (グラフィカル ユーザー インターフェイス) 環境です。そのモジュラー アーキテクチャは、独自のブランド化されたユーザー エクスペリエンスの作成を容易にするように特別に設計されています。"
+"description[sv]" = "Som helhet är COSMIC en omfattande operativsystem-GUI (grafiskt användargränssnitt) miljö som har avancerad funktionalitet och en responsiv design. Dess modulära arkitektur är specifikt utformad för att underlätta skapandet av unika, varumärkesanpassade användarupplevelser."
+"description[pt_BR]" = "Como um todo, o COSMIC é um ambiente de sistema operacional GUI (interface gráfica do usuário) abrangente que apresenta funcionalidades avançadas e um design responsivo. Sua arquitetura modular é especificamente projetada para facilitar a criação de experiências de usuário únicas e personalizadas."
+desktop = "cosmic"
+platform = "desktop"
+hidden = false
+selected = false
+critical = true
+packages = [
+  "cosmic-app-library",
+  "cosmic-applets",
+  "cosmic-bg",
+  "cosmic-comp",
+  "cosmic-files",
+  "cosmic-greeter",
+  "cosmic-icon-theme",
+  "cosmic-launcher",
+  "cosmic-notifications",
+  "cosmic-osd",
+  "cosmic-monitor",
+  "cosmic-panel",
+  "cosmic-player",
+  "cosmic-randr",
+  "cosmic-screenshot",
+  "cosmic-session",
+  "cosmic-settings",
+  "cosmic-settings-daemon",
+  "cosmic-terminal",
+  "cosmic-initial-setup",
+  "cosmic-text-editor",
+  "cosmic-wallpapers",
+  "cosmic-workspaces",
+  "cosmic-viewer",
+  "notification-daemon",
+  "xdg-desktop-portal-cosmic",
+  "xdg-desktop-portal-gtk",
+  "gnome-keyring",
+  "xorg-xwayland",
+  "gvfs-mtp",
+]
+
+[[netinstall.group]]
+name = "Niri"
+description = "A scrollable-tiling Wayland compositor."
+"description[de]" = "Ein Wayland-Kompositor mit scrollbarem Tiling."
+"description[fr]" = "Un compositeur Wayland en mosaïque défilable."
+"description[it]" = "Un compositore Wayland con tiling scorrevole."
+"description[es]" = "Un compositor Wayland con mosaico desplazable."
+"description[pt_BR]" = "Um compositor Wayland com mosaico por rolagem."
+"description[ru]" = "Композитор Wayland с прокручиваемым тайлингом."
+"description[zh_CN]" = "一款可滚动平铺的 Wayland 合成器。"
+"description[ja]" = "スクロール可能なタイリング方式の Wayland コンポジタ。"
+desktop = "niri"
+platform = "desktop"
+hidden = false
+selected = false
+expanded = false
+critical = true
+packages = [
+  "cachyos-niri-noctalia",
+  "sddm",
+]
+
+[[netinstall.group]]
+name = "Cinnamon"
+description = "Linux desktop which provides advanced innovative features and a traditional user experience."
+"description[de]" = "Cinnamon ist ein Linux-Desktop, der fortschrittliche innovative Funktionen und ein traditionelles Benutzererlebnis bietet."
+"description[fr]" = "Cinnamon est un bureau Linux qui offre des fonctionnalités innovantes et une expérience utilisateur traditionnelle."
+"description[it]" = "Cinnamon è un desktop Linux che offre funzionalità innovative avanzate e un'esperienza d'uso tradizionale."
+"description[es]" = "Cinnamon es un escritorio Linux que ofrece funciones innovadoras avanzadas y una experiencia de usuario tradicional."
+"description[pt_BR]" = "Cinnamon é um ambiente de trabalho para Linux que oferece recursos avançados e inovadores, mantendo uma experiência de uso tradicional."
+"description[ru]" = "Cinnamon - это рабочий стол Linux, который предоставляет передовые инновационные функции и традиционный пользовательский опыт."
+"description[zh_CN]" = "Cinnamon是Linux桌面，提供先进的创新功能和传统的用户体验。"
+"description[ja]" = "Cinnamonは、先進的な革新的機能と伝統的なユーザーエクスペリエンスを提供するLinuxデスクトップです。"
+desktop = "cinnamon"
+platform = "desktop"
+hidden = false
+selected = false
+critical = true
+packages = [
+  "cinnamon",
+  "cinnamon-translations",
+  "system-config-printer",
+  "gnome-keyring",
+  "gnome-terminal",
+  "metacity",
+  "lightdm",
+  "lightdm-slick-greeter",
+]
+
+[[netinstall.group]]
+name = "Budgie-Desktop"
+description = "Budgie - an independent, familiar, and modern desktop."
+"description[de]" = "Budgie Desktop ist ein funktionsreicher, moderner Desktop. Das Design von Budgie setzt auf Einfachheit, Minimalismus und Eleganz."
+"description[fi]" = "Budgie Desktop on monipuolinen, moderni työpöytä. Budgien suunnittelussa korostuu yksinkertaisuus, minimalismi ja tyylikkyys."
+"description[fr]" = "Budgie Desktop est un bureau moderne et riche en fonctionnalités. Le design de Budgie met l'accent sur la simplicité, le minimalisme et l'élégance."
+"description[it]" = "Budgie Desktop è un desktop moderno e ricco di funzionalità. Il design di Budgie enfatizza la semplicità, il minimalismo e l'eleganza."
+"description[es]" = "Budgie Desktop es un escritorio moderno y rico en funciones. El diseño de Budgie hace hincapié en la simplicidad, el minimalismo y la elegancia."
+"description[ru]" = "Budgie Desktop - это многофункциональный, современный рабочий стол. Дизайн Budgie подчеркивает простоту, минимализм и элегантность."
+"description[zh_CN]" = "Budgie桌面是一个功能丰富的现代桌面。Budgie的设计强调简单、简约和优雅。"
+"description[ja]" = "Budgie Desktopは、機能豊富でモダンなデスクトップです。Budgieのデザインは、シンプルさ、ミニマリズム、そしてエレガンスを強調しています"
+"description[sv]" = "Budgie Skrivbordet är ett funktionsrikt, modernert Skrivbord. Budgies design betonar enkelhet, minimalism och elegans."
+"description[pt_BR]" = "Budgie Desktop é um ambiente moderno rico em funcionalidade. O design do Budgie enfatiza a simplicidade, o minimalismo e a elegância."
+desktop = "budgie"
+platform = "desktop"
+hidden = false
+selected = false
+critical = true
+packages = [
+  "budgie-control-center",
+  "budgie-desktop",
+  "budgie-desktop-view",
+  "budgie-extras",
+  "eog",
+  "evince",
+  "file-roller",
+  "gedit",
+  "gnome-keyring",
+  "gnome-screenshot",
+  "gnome-terminal",
+  "gvfs",
+  "gvfs-afc",
+  "gvfs-gphoto2",
+  "gvfs-mtp",
+  "gvfs-nfs",
+  "gvfs-smb",
+  "lightdm",
+  "lightdm-slick-greeter",
+  "nemo",
+  "nemo-fileroller",
+  "network-manager-applet",
+  "sushi",
+  "totem",
+  "xdg-user-dirs-gtk",
+]
+
+[[netinstall.group]]
+name = "MATE-Desktop"
+description = "MATE Desktop - the continuation of GNOME 2"
+"description[de]" = "Die MATE-Arbeitsumgebung ist die Fortführung von GNOME 2. Sie bietet für Linux und andere Unix-artige Betriebssysteme eine intuitive und attraktive Arbeitsumgebung, die sich der traditionell verwendeten Metaphern bedient."
+"description[fi]" = "MATE-työpöytäympäristö on jatkoa GNOME 2:lle. Se tarjoaa intuitiivisen ja houkuttelevan työpöytäympäristön, jossa käytetään Linuxin ja muiden Unixin kaltaisten käyttöjärjestelmien perinteisiä metaforia. MATEa kehitetään aktiivisesti, jotta se tukisi uusia tekniikoita ja säilyttäisi samalla perinteisen työpöytäkokemuksen."
+"description[fr]" = "MATE est un fork de GNOME 2. Il fournit un environnement de bureau attractif et intuitif en se basant sur les métaphores traditionnelles pour GNU/Linux et d'autres systèmes d'exploitation similaires à Unix."
+"description[it]" = "MATE è un derivato di GNOME 2. Esso fornisce un ambiente desktop intuitivo ed accattivante utilizzando le metafore tradizionali per Linux e gli altri sistemi operativi Unix-like."
+"description[es]" = "El entorno de escritorio MATE es la continuación de GNOME 2. Provee un entorno intuitivo y atractivo usando las metáforas tradicionales de Linux y otros sistemas operativos estilo Unix."
+"description[ru]" = "Среда рабочего стола MATE является продолжением GNOME 2. Она обеспечивает интуитивно понятную и привлекательную среду рабочего стола, используя традиционные метафоры для Linux и других Unix-подобных операционных систем."
+"description[zh_CN]" = "MATE 桌面环境是 GNOME 2 的延续。通过传统的隐喻设计，MATE 为 Linux 或其他类 Unix 操作系统提供直观且吸引人的桌面环境。"
+"description[ja]" = "MATE デスクトップ環境は GNOME 2 開発の延長線上にあります。Linux や他の Unix ライクな OS 向けの伝統的な手法を用いた、直感的で魅力的なデスクトップ環境を提供します。"
+"description[sv]" = "MATE Skrivbordsmiljö är en fortsättningen på GNOME 2. Den ger en intuitiv och attraktiv skrivbordsmiljö med traditionella metaforer för Linux och andra Unix-liknande operativsystem. MATE är under aktiv utveckling för att lägga till stöd för ny teknik samtidigt som en traditionell skrivbordsupplevelse bevaras.."
+"description[pt_BR]" = "O MATE Desktop Environment é a continuação do GNOME 2. Ele fornece um ambiente de trabalho intuitivo e atraente usando convenções tradicionais de Linux e outros sistemas operacionais do tipo Unix"
+desktop = "mate"
+platform = "desktop"
+hidden = false
+selected = false
+critical = true
+packages = [
+  "celluloid",
+  "gvfs",
+  "gvfs-afc",
+  "gvfs-gphoto2",
+  "gvfs-mtp",
+  "gvfs-nfs",
+  "gvfs-smb",
+  "lightdm",
+  "lightdm-slick-greeter",
+  "mate",
+  "mate-extra",
+  "network-manager-applet",
+  "xdg-user-dirs-gtk",
+]
+
+[[netinstall.group]]
+name = "Xfce4"
+description = "Xfce is a lightweight desktop environment for UNIX-like operating systems. It aims to be fast and low on system resources, while still being visually appealing and user friendly."
+"description[de]" = "Xfce ist eine leichtgewichtige Arbeitsumgebung für UNIX-ähnliche Betriebssysteme. Ziel ist es, schnell und ressourcenschonend, aber auch optisch ansprechend und benutzerfreundlich zu sein."
+"description[fr]" = "Xfce est un environnement de bureau léger pour les systèmes d'exploitation de type UNIX. Il vise à être rapide, peu gourmand en ressources système, tout en étant visuellement attrayant et convivial."
+"description[it]" = "Xfce è un ambiente desktop leggero pensato per i sistemi operativi di tipo UNIX. Si prefigge di essere veloce e leggero, pur mantenendo usabilità e aspetto gradevole."
+"description[es]" = "Xfce es un entorno de escritorio ligero para sistemas operativos tipo UNIX. Su objetivo es ser rápido y consumir pocos recursos del sistema, sin dejar de ser visualmente atractivo y fácil de usar."
+"description[pt_BR]" = "Xfce é um ambiente de trabalho leve para sistemas operacionais do tipo UNIX. Seu objetivo é ser rápido e consumir poucos recursos do sistema, mantendo uma aparência agradável e fácil de usar."
+"description[ru]" = "Xfce - это облегченная среда рабочего стола для UNIX-подобных операционных систем. Он нацелен на то, чтобы быть быстрым и экономить системные ресурсы, оставаясь при этом визуально привлекательным и удобным для пользователя."
+"description[zh_CN]" = "Xfce 是类 UNIX 操作系统上的轻量级桌面环境。虽然它致力于快速与低资源消耗，但仍然具有视觉吸引力且易于使用。"
+"description[ja]" = "Xfce は UNIX ライクなオペレーティングシステム用の軽量デスクトップ環境です。魅力的なヴィジュアルと使い勝手の良さを保ちつつ、高速でシステムリソースの使用が少ないことを目指しています。"
+desktop = "xfce"
+platform = "desktop"
+hidden = false
+selected = false
+critical = true
 packages = [
   "blueman",
   "file-roller",
@@ -290,7 +695,6 @@ packages = [
   "xed",
   "xfce4",
   "xfce4-battery-plugin",
-  "xfce4-datetime-plugin",
   "xfce4-mount-plugin",
   "xfce4-netload-plugin",
   "xfce4-notifyd",
@@ -301,90 +705,25 @@ packages = [
   "xfce4-wavelan-plugin",
   "xfce4-weather-plugin",
   "xfce4-whiskermenu-plugin",
-  "xfce4-xkb-plugin"
+  "xfce4-xkb-plugin",
 ]
 
-[desktop.sway]
-# should be equal to netinstall sway section group in GUI installer
-packages = [
-  "sway",
-  "waybar",
-  "wl-clipboard",
-  "egl-wayland",
-  "wayland-protocols",
-  "wofi",
-  "foot",
-  "wmenu",
-  "ly",
-  "xorg-xwayland",
-  "xdg-desktop-portal",
-  "xdg-desktop-portal-wlr"
-]
-
-[desktop.wayfire]
-# should be equal to netinstall wayfire section group in GUI installer
-packages = [
-  "cachyos-wayfire-settings",
-  "wayfire-desktop-git",
-  "egl-wayland",
-  "wayland-protocols",
-  "wofi",
-  "ly",
-  "xorg-xhost",
-  "xorg-xwayland"
-]
-
-[desktop.i3wm]
-# should be equal to netinstall i3wm section group in GUI installer
-packages = [
-  "cachyos-i3wm-settings",
-  "cachyos-picom-config",
-  "i3-wm",
-  "i3blocks",
-  "i3lock-color",
-  "i3status",
-  "rofi",
-  "polybar",
-  "ly",
-  "dunst"
-]
-
-[desktop.gnome]
-# should be equal to netinstall gnome section group + gnome apps subgroup in GUI installer
-packages = [
-  # Core
-  "fwupd",
-  "gdm",
-  "gedit",
-  "gnome-backgrounds",
-  "gnome-console",
-  "gnome-control-center",
-  "gnome-keyring",
-  "gnome-shell",
-  "gnome-tweaks",
-  "libnma",
-  "sushi",
-  # Apps Subgroup
-  "papers",
-  "loupe",
-  "file-roller",
-  "simple-scan",
-  "gnome-disk-utility",
-  "gnome-power-manager",
-  "gnome-calculator",
-  "gnome-nettool",
-  "gnome-usage",
-  "malcontent",
-  "showtime",
-  "gvfs-afc",
-  "gvfs-nfs",
-  "gvfs-smb",
-  "gvfs-gphoto2",
-  "gvfs-mtp"
-]
-
-[desktop.lxqt]
-# should be equal to netinstall lxqt section group in GUI installer
+[[netinstall.group]]
+name = "LXQT-Desktop"
+description = "The Lightweight Qt Desktop Environment."
+"description[de]" = "LXQt ist eine leichtgewichtige Qt-Desktop-Umgebung. Die nicht im Weg stehen wird. Es wird nicht stocken oder Dein System verlangsamen. Es ist darauf ausgerichtet, ein klassischer Desktop mit einem modernen Look and Feel zu sein."
+"description[fr]" = "LXQt est un environnement de bureau Qt léger. Il ne vous gênera pas. Il ne bloquera pas et ne ralentira pas votre système. Il se concentre sur un bureau classique avec un look et une sensation modernes."
+"description[it]" = "LXQt è un ambiente desktop Qt leggero. Non vi darà fastidio. Non si blocca o rallenta il vostro sistema. È focalizzato sull'essere un desktop classico con un look and feel moderno."
+"description[es]" = "LXQt es un entorno de escritorio Qt ligero. No te estorbará. No se colgará ni ralentizará su sistema. Se centra en ser un escritorio clásico con un aspecto moderno."
+"description[pt_BR]" = "LXQt é um ambiente de trabalho leve baseado em Qt. Ele não atrapalha seu fluxo de trabalho e não trava nem deixa o sistema lento. É focado em oferecer uma experiência de desktop clássica com aparência e comportamento modernos."
+"description[ru]" = "LXQt - это легкая среда рабочего стола Qt. Она не будет мешать вам. Она не будет зависать или замедлять работу вашей системы. Она ориентирована на то, чтобы быть классическим рабочим столом с современным внешним видом и ощущениями."
+"description[zh_CN]" = "LXQt是一个轻量级的Qt桌面环境。它不会妨碍您的工作。它不会挂起或减慢您的系统。它专注于成为一个具有现代感的经典桌面。"
+"description[ja]" = "LXQtは、軽量のQtデスクトップ環境です。邪魔になることはありません。ハングアップしたり、システムが遅くなったりすることはありません。モダンなルック＆フィールでクラシックなデスクトップであることに重点を置いています。"
+desktop = "lxqt"
+platform = "desktop"
+hidden = false
+selected = false
+critical = true
 packages = [
   "audiocd-kio",
   "baka-mplayer",
@@ -407,100 +746,27 @@ packages = [
   "sddm",
   "xdg-utils",
   "xscreensaver",
-  "xsettingsd"
+  "xsettingsd",
 ]
 
-[desktop.cinnamon]
-# should be equal to netinstall cinnamon section group in GUI installer
-packages = [
-  "cinnamon",
-  "cinnamon-translations",
-  "system-config-printer",
-  "gnome-keyring",
-  "gnome-terminal",
-  "metacity",
-  "lightdm",
-  "lightdm-gtk-greeter"
-]
-
-[desktop.ukui]
-# should be equal to netinstall ukui section group in GUI installer
-packages = [
-  "sddm",
-  "thunar",
-  "thunar-archive-plugin",
-  "thunar-volman",
-  "peony",
-  "xfce4-terminal",
-  "qt5-ukui-platformtheme",
-  "ukui-biometric-auth",
-  "ukui-control-center",
-  "ukui-interface",
-  "ukui-media",
-  "ukui-menu",
-  "ukui-menus",
-  "ukui-notebook",
-  "ukui-panel",
-  "ukui-power-manager",
-  "ukui-screensaver",
-  "ukui-session-manager",
-  "ukui-settings-daemon",
-  "ukui-sidebar",
-  "ukui-system-monitor",
-  "ukui-themes",
-  "ukui-wallpapers",
-  "ukui-window-switch",
-  "mate-terminal",
-  "mate-system-monitor",
-  "mate-control-center",
-  "redshift",
-  "gnome-screenshot",
-  "accountsservice",
-  "gvfs",
-  "qt5-quickcontrols"
-]
-
-[desktop.qtile]
-# should be equal to netinstall qtile section group in GUI installer
-packages = [
-  "cachyos-qtile-settings",
-  "ttf-nerd-fonts-symbols",
-  "qtile",
-  "ttf-cascadia-code",
-  "wired",
-  "rofi",
-  "thunar",
-  "polkit-gnome",
-  "qt5ct",
-  "noto-fonts",
-  "flameshot",
-  "gnome-themes-extra",
-  "ttf-jetbrains-mono",
-  "ttf-font-awesome",
-  "picom",
-  "ly"
-]
-
-[desktop.mate]
-# should be equal to netinstall mate section group in GUI installer
-packages = [
-  "celluloid",
-  "gvfs",
-  "gvfs-afc",
-  "gvfs-gphoto2",
-  "gvfs-mtp",
-  "gvfs-nfs",
-  "gvfs-smb",
-  "lightdm",
-  "lightdm-slick-greeter",
-  "mate",
-  "mate-extra",
-  "network-manager-applet",
-  "xdg-user-dirs-gtk"
-]
-
-[desktop.lxde]
-# should be equal to netinstall lxde section group in GUI installer
+[[netinstall.group]]
+name = "LXDE-Desktop"
+description = "The Lightweight Desktop Environment."
+"description[de]" = "LXDE, die Abkürzung für Lightweight X11 Desktop Environment, ist eine leichtgewichtige und schnelle Desktop-Umgebung mit einem benutzerfreundlichen, schlanken Design und geringem Ressourcenverbrauch. Mit einem benutzerfreundlichen, schlanken Design und einer geringen Ressourcennutzung ist LXDE eine funktionsreiche Desktop-Umgebung, die weniger RAM und CPU benötigt. Im Gegensatz zu anderen fest integrierten Desktops ist LXDE modular aufgebaut, so dass jede Komponente unabhängig und mit wenig oder gar keinen Abhängigkeiten verwendet werden kann."
+"description[fi]" = "LXDE (lyhenne sanoista Lightweight X11 Desktop Environment) on kevyt ja nopea työpöytäympäristö. Se on suunniteltu käyttäjäystävälliseksi ja ohueksi pitäen samalla resurssien käytön alhaisena. LXDE käyttää vähemmän RAM-muistia ja prosessoria, vaikka se on ominaisuuksiltaan rikas työpöytäympäristö. Toisin kuin muut tiukasti integroidut työpöydät, LXDE pyrkii olemaan modulaarinen, joten jokaista komponenttia voidaan käyttää itsenäisesti ja ilman suuria riippuvuuksia."
+"description[fr]" = "LXDE, qui signifie Lightweight X11 Desktop Environment (environnement de bureau X11 léger), est un environnement de bureau léger et rapide, au design fin et convivial, qui utilise peu de ressources. Avec un design convivial et fin et une faible utilisation des ressources, LXDE est un environnement de bureau riche en fonctionnalités qui utilise moins de RAM et de CPU. Contrairement à d'autres environnements de bureau étroitement intégrés, LXDE se veut modulaire, de sorte que chaque composant peut être utilisé indépendamment avec peu ou pas de dépendance."
+"description[it]" = "LXDE, che sta per Lightweight X11 Desktop Environment, è un ambiente desktop leggero e veloce con un design snello e user-friendly e un basso utilizzo delle risorse. Con un design user-friendly e sottile e un basso utilizzo di risorse, LXDE è un ambiente desktop ricco di funzionalità che utilizza meno RAM e CPU. A differenza di altri desktop strettamente integrati, LXDE mira ad essere modulare, così ogni componente può essere usato indipendentemente con poca o nessuna dipendenza."
+"description[es]" = "LXDE, que significa Lightweight X11 Desktop Environment, es un entorno de escritorio ligero y rápido con un diseño delgado y fácil de usar y un bajo uso de recursos. Con un diseño delgado y fácil de usar y un bajo uso de recursos, LXDE es un entorno de escritorio rico en funciones que utiliza menos RAM y CPU. A diferencia de otros escritorios estrechamente integrados, LXDE pretende ser modular, por lo que cada componente puede ser utilizado de forma independiente con poca o ninguna dependencia."
+"description[ru]" = "LXDE, что означает Lightweight X11 Desktop Environment, - это легкая и быстрая среда рабочего стола с удобным, тонким дизайном и низким потреблением ресурсов. Благодаря этому, LXDE - это многофункциональная среда рабочего стола, которая использует меньше оперативной памяти и процессора. В отличие от других тесно интегрированных рабочих столов, LXDE стремится быть модульным, поэтому каждый компонент может использоваться независимо, практически не завися от других."
+"description[zh_CN]" = "LXDE是轻量级X11桌面环境的缩写，是一个轻量级和快速的桌面环境，具有用户友好、纤细的设计和低资源使用率。LXDE具有用户友好、纤细的设计和低资源占用率，是一个功能丰富的桌面环境，使用较少的内存和CPU。与其他紧密集成的桌面不同，LXDE旨在实现模块化，因此每个组件都可以独立使用，几乎没有依赖性。"
+"description[ja]" = "LXDEは、Lightweight X11 Desktop Environmentの略で、ユーザーフレンドリーでスリムなデザインと低リソース使用量を特徴とする軽量で高速なデスクトップ環境である。ユーザーフレンドリーでスリムなデザインと低リソース使用量を誇るLXDEは、機能豊富なデスクトップ環境でありながら、RAMやCPUの使用量が少なくて済みます。他の緊密に統合されたデスクトップとは異なり、LXDEはモジュール化を目指しているため、各コンポーネントはほとんど依存せず独立して使用することができます。"
+"description[sv]" = "LXDE, som står för lättviktig X11 skrivbordsmiljö, är en skrivbordsmiljö som är lättviktig och snabb. Den är designad att vara användarvänlig och smal, samtidigt som resursanvändningen hålls låg. LXDE använder mindre RAM och mindre CPU samtidigt som det är en funktionsrik skrivbordsmiljö. Till skillnad från andra tätt integrerade stationära datorer strävar LXDE efter att vara modulärt, så varje komponent kan användas oberoende med få beroenden."
+"description[pt_BR]" = "LXDE, que significa Lightweight X11 Desktop Environment (Ambiente de Trabalho Leve para X11), é um ambiente de trabalho que é leve e rápido. Ele foi projetado para ser fácil de usar e rápido, enquanto mantém o uso de recursos baixo. O LXDE usa menos memória RAM e menos CPU, ao mesmo tempo em que é um ambiente de trabalho rico em funcionalidade. Ao contrário de outros ambientes de trabalho firmemente integrados, o LXDE se esforça para ser modular, de modo que cada componente pode ser usado independentemente com poucas dependências."
+desktop = "lxde"
+platform = "desktop"
+hidden = false
+selected = false
+critical = true
 packages = [
   "celluloid",
   "file-roller",
@@ -515,7 +781,15 @@ packages = [
   "gvfs-smb",
   "lxappearance",
   "obconf-qt",
-  "lxde",
+  "lxappearance-obconf",
+  "lxde-common",
+  "lxhotkey",
+  "lxinput",
+  "lxlauncher",
+  "lxpanel",
+  "lxrandr",
+  "lxsession",
+  "lxtask",
   "lxde-icon-theme",
   "lxterminal",
   "lightdm",
@@ -526,150 +800,345 @@ packages = [
   "lxmusic",
   "network-manager-applet",
   "xdg-user-dirs-gtk",
-  "xed"
+  "xed",
 ]
 
-[desktop.hyprland]
-# should be equal to netinstall hyprland section group in GUI installer
+[[netinstall.group]]
+name = "Hyprland"
+description = "Hyprland is a highly customizable dynamic tiling Wayland compositor that doesn't sacrifice on its looks."
+"description[de]" = "Hyprland ist ein hochgradig anpassbarer dynamischer Wayland-Kompositor, der keine Abstriche beim Aussehen macht."
+"description[fr]" = "Hyprland est un compositeur Wayland à tuiles dynamiques hautement personnalisable qui ne sacrifie pas son apparence."
+"description[it]" = "Hyprland è un compositor Wayland a piastrelle dinamiche altamente personalizzabile che non rinuncia al suo aspetto."
+"description[es]" = "Hyprland es un compositor Wayland de mosaico dinámico altamente personalizable que no sacrifica su aspecto."
+"description[pt_BR]" = "Hyprland é um compositor Wayland de mosaico dinâmico altamente personalizável, que não abre mão da estética."
+"description[ru]" = "Hyprland - это очень настраиваемый динамический композитор Wayland, который не жертвует своим внешним видом."
+"description[zh_CN]" = "Hyprland是一个高度可定制的动态平铺Wayland合成器，并不牺牲其外观。"
+"description[ja]" = "Hyprlandは、見た目を犠牲にすることなく、高度にカスタマイズ可能な動的タイリングのWaylandコンポジターです。"
+desktop = "hyprland"
+platform = "desktop"
+hidden = false
+selected = false
+expanded = false
+critical = true
 packages = [
   "hyprland",
-  "sddm",
-  "xdg-desktop-portal-hyprland",
-  "playerctl",
-  "wofi",
   "dolphin",
   "kitty",
-  "uwsm",
-  "wl-clipboard",
-  "polkit-kde-agent",
-  "xorg-xwayland"
+  "noctalia-greeter",
+  "cachyos-hypr-noctalia",
 ]
 
-[desktop.budgie]
-# should be equal to netinstall budgie section group in GUI installer
+[[netinstall.group]]
+name = "MangoWM"
+description = "MangoWM is a Wayland compositor using the Noctalia shell, with CachyOS-provided dotfiles."
+"description[de]" = "MangoWM ist ein Wayland-Kompositor, der die Noctalia-Shell verwendet, mit von CachyOS bereitgestellten Dotfiles."
+"description[fi]" = "MangoWM on Wayland-kompositori, joka käyttää Noctalia-kuorta, CachyOSin tarjoamilla dotfile-asetuksilla."
+"description[fr]" = "MangoWM est un compositeur Wayland utilisant le shell Noctalia, avec des dotfiles fournis par CachyOS."
+"description[it]" = "MangoWM è un compositor Wayland che utilizza la shell Noctalia, con dotfile forniti da CachyOS."
+"description[es]" = "MangoWM es un compositor Wayland que usa la shell Noctalia, con dotfiles proporcionados por CachyOS."
+"description[nl]" = "MangoWM is een Wayland-compositor die de Noctalia-shell gebruikt, met door CachyOS geleverde dotfiles."
+"description[pt_BR]" = "MangoWM é um compositor Wayland que usa o shell Noctalia, com dotfiles fornecidos pelo CachyOS."
+"description[ru]" = "MangoWM - это композитор Wayland, использующий оболочку Noctalia, с dotfiles, предоставленными CachyOS."
+"description[zh_CN]" = "MangoWM 是一个使用 Noctalia shell 的 Wayland 合成器，并提供由 CachyOS 维护的 dotfiles。"
+"description[ja]" = "MangoWM は Noctalia シェルを使用する Wayland コンポジタで、CachyOS が提供する dotfiles が含まれています。"
+"description[sv]" = "MangoWM är en Wayland-kompositor som använder Noctalia-skalet, med dotfiles från CachyOS."
+desktop = "mangowm"
+platform = "desktop"
+hidden = false
+selected = false
+expanded = false
+critical = true
 packages = [
-  "budgie-control-center",
-  "budgie-desktop",
-  "budgie-desktop-view",
-  "budgie-extras",
-  "budgie-screensaver",
-  "eog",
-  "evince",
-  "file-roller",
-  "gedit",
-  "gnome-keyring",
-  "gnome-screenshot",
-  "gnome-terminal",
+  "sddm",
+  "cachyos-mango-noctalia",
+]
+
+[[netinstall.group]]
+name = "Sway"
+description = "Sway is a tiling Wayland compositor and a drop-in replacement for the i3 window manager for X11. It works with your existing i3 configuration and supports most of i3's features, plus a few extras."
+"description[de]" = "Sway ist ein kachelnder Wayland-Compositor und ein Drop-in-Ersatz für den i3-Fenstermanager für X11. Er arbeitet mit Ihrer bestehenden i3-Konfiguration und unterstützt die meisten Funktionen von i3, plus ein paar Extras."
+"description[pt_BR]" = "Sway é um compositor Wayland em mosaico e um substituto direto para o gerenciador de janelas i3 no X11. Ele funciona com sua configuração existente do i3 e oferece suporte à maioria dos recursos do i3, além de alguns adicionais."
+"description[ru]" = "Sway - это тайлинговый Wayland композитор и встроенная замена оконному менеджеру i3 для X11. Он работает с вашей существующей конфигурацией i3 и поддерживает большинство функций i3, а также несколько дополнительных функций."
+desktop = "sway"
+platform = "desktop"
+hidden = false
+selected = false
+critical = true
+packages = [
+  "sway",
+  "waybar",
+  "wl-clipboard",
+  "egl-wayland",
+  "wayland-protocols",
+  "wofi",
+  "foot",
+  "wmenu",
+  "ly",
+  "xorg-xwayland",
+  "xdg-desktop-portal",
+  "xdg-desktop-portal-wlr",
+]
+
+[[netinstall.group]]
+name = "Wayfire"
+description = "Wayfire is a wayland compositor based on wlroots. It aims to create a customizable, extendable and lightweight environment without sacrificing its appearance."
+"description[de]" = "Wayfire ist ein Wayland-Compositor, der auf wlroots basiert. Er zielt darauf ab, eine anpassbare, erweiterbare und leichtgewichtige Umgebung zu schaffen, ohne dabei sein Aussehen zu beeinträchtigen."
+"description[pt_BR]" = "Wayfire é um compositor Wayland baseado no wlroots. Seu objetivo é criar um ambiente personalizável, extensível e leve, sem comprometer a estética."
+"description[ru]" = "Wayfire - это композитор wayland, основанный на wlroots. Он направлен на создание настраиваемой, расширяемой и легкой среды без ущерба для ее внешнего вида."
+desktop = "wayfire"
+platform = "desktop"
+hidden = false
+selected = false
+expanded = false
+critical = true
+packages = [
+  "cachyos-wayfire-settings",
+  "wayfire-desktop-git",
+  "egl-wayland",
+  "wayland-protocols",
+  "wofi",
+  "ly",
+  "xorg-xhost",
+  "xorg-xwayland",
+]
+
+[[netinstall.group]]
+name = "i3-Window-Manager"
+description = "i3 tiling window manager, primarily targeted at developers and advanced users."
+"description[de]" = "i3 ist ein Tiling Window Manager für X11, inspiriert von wmii und geschrieben in C. Er unterstützt Tiling-, Stacking- und Tabbing-Layouts, die er dynamisch verarbeitet. Die Konfiguration erfolgt über eine einfache Textdatei, und die Erweiterung von i3 ist über den Unix-Domain-Socket und die JSON-basierte IPC-Schnittstelle von vielen Programmiersprachen aus möglich."
+"description[fr]" = "i3 est un gestionnaire de fenêtres à tuiles conçu pour X11, inspiré de wmii et écrit en C. Il supporte les dispositions de tuiles, d'empilement et de tabulation, qu'il gère dynamiquement. La configuration est réalisée via un fichier texte simple et l'extension de i3 est possible en utilisant son socket du domaine Unix et son interface IPC basée sur JSON à partir de nombreux langages de programmation."
+"description[it]" = "i3 è un gestore di finestre in tiling progettato per X11, ispirato da wmii e scritto in C. Supporta layout in tiling, stacking e tabbing, che gestisce dinamicamente. La configurazione si ottiene tramite file di testo semplice e l'estensione di i3 è possibile utilizzando il suo socket di dominio Unix e l'interfaccia IPC basata su JSON da molti linguaggi di programmazione."
+"description[es]" = "i3 es un gestor de ventanas en mosaico diseñado para X11, inspirado en wmii y escrito en C. Soporta diseños de mosaico, apilamiento y tabulación, que maneja dinámicamente. La configuración se logra a través de un archivo de texto plano y es posible extender i3 utilizando su socket de dominio Unix y la interfaz IPC basada en JSON desde muchos lenguajes de programación."
+"description[pt_BR]" = "i3 é um gerenciador de janelas em mosaico projetado para o X11, inspirado no wmii e escrito em C. Ele oferece suporte a layouts em mosaico, empilhados e em abas, gerenciados dinamicamente. A configuração é feita por meio de um arquivo de texto simples, e é possível estender o i3 utilizando seu socket de domínio Unix e sua interface IPC baseada em JSON a partir de diversas linguagens de programação."
+"description[ru]" = "i3 - это тайлинговый оконный менеджер, разработанный для X11, вдохновленный wmii и написанный на C. Он поддерживает компоновку листов, укладку и табуляцию макетов, которые он обрабатывает динамически. Конфигурация достигается с помощью обычного текстового файла, а расширение i3 возможно с помощью его сокета домена Unix и интерфейса IPC на основе JSON со многих языков программирования."
+"description[zh_CN]" = "i3是一个为X11设计的平铺式窗口管理器，受wmii的启发，用C语言编写。它支持平铺、堆叠和标签布局，并动态处理。配置是通过纯文本文件实现的，扩展i3可以使用它的Unix域套接字和基于JSON的IPC接口，从许多编程语言。"
+"description[ja]" = "i3 は X11 用に設計されたタイル型ウィンドウマネージャで、wmii に触発されて C で書かれています。 タイル型、スタック型、タブ型のレイアウトをサポートし、これらは動的に処理されます。設定はプレーンテキストファイルで行い、i3 の拡張は Unix ドメインソケットと JSON ベースの IPC インターフェースを用いて多くのプログラミング言語から行うことができます。"
+desktop = "i3wm"
+platform = "desktop"
+hidden = false
+selected = false
+expanded = false
+critical = true
+packages = [
+  "cachyos-i3wm-settings",
+  "cachyos-picom-config",
+  "i3-wm",
+  "i3blocks",
+  "i3lock-color",
+  "i3status",
+  "rofi",
+  "polybar",
+  "ly",
+  "dunst",
+  "xorg-server",
+  "xorg-xinit",
+  "xorg-xrandr",
+]
+
+[[netinstall.group]]
+name = "Qtile"
+description = "Qtile is a X11 window manager that is configured with the Python programming language."
+"description[de]" = "Qtile ist ein X11-Fenstermanager, der mit der Programmiersprache Python konfiguriert ist."
+"description[fr]" = "Qtile est un gestionnaire de fenêtres X11 configuré avec le langage de programmation Python."
+"description[it]" = "Qtile è un gestore di finestre X11 configurato con il linguaggio di programmazione Python."
+"description[es]" = "Qtile es un gestor de ventanas X11 que se configura con el lenguaje de programación Python."
+"description[pt_BR]" = "Qtile é um gerenciador de janelas para X11 configurado por meio da linguagem de programação Python."
+"description[ru]" = "Qtile - это оконный менеджер X11, настроенный на язык программирования Python."
+"description[zh_CN]" = "Qtile是一个用Python编程语言配置的X11窗口管理器。"
+"description[ja]" = "Qtileは、プログラミング言語Pythonで構成されるX11ウィンドウマネージャです。"
+desktop = "qtile"
+platform = "desktop"
+hidden = false
+selected = false
+critical = true
+packages = [
+  "cachyos-qtile-settings",
+  "ttf-nerd-fonts-symbols",
+  "qtile",
+  "ttf-cascadia-code",
+  "wired",
+  "rofi",
+  "thunar",
+  "polkit-gnome",
+  "qt5ct",
+  "xorg-server",
+  "xorg-xinit",
+  "xorg-xrandr",
+  "noto-fonts",
+  "flameshot",
+  "gnome-themes-extra",
+  "ttf-jetbrains-mono",
+  "ttf-font-awesome",
+  "picom",
+  "ly",
+]
+
+[[netinstall.group]]
+name = "bspwm"
+description = "bspwm is a tiling window manager that represents windows as the leaves of a full binary tree. bspwm supports multiple monitors and is configured and controlled through messages."
+"description[de]" = "bspwm ist ein Fenstermanager mit Kacheln, der Fenster als Blätter eines vollständigen Binärbaums darstellt. bspwm unterstützt mehrere Monitore und wird über Nachrichten konfiguriert und gesteuert."
+"description[fr]" = "bspwm est un gestionnaire de fenêtres en mosaïque qui représente les fenêtres comme les feuilles d'un arbre binaire complet. bspwm prend en charge plusieurs moniteurs et est configuré et contrôlé via des messages."
+"description[it]" = "bspwm è un gestore di finestre di piastrellatura che rappresenta le finestre come le foglie di un albero binario completo. bspwm supporta più monitor ed è configurato e controllato tramite messaggi."
+"description[es]" = "bspwm es un administrador de ventanas en mosaico que representa las ventanas como las hojas de un árbol binario completo. bspwm admite varios monitores y se configura y controla mediante mensajes."
+"description[pt_BR]" = "bspwm é um gerenciador de janelas em mosaico que representa as janelas como as folhas de uma árvore binária completa. Ele oferece suporte a múltiplos monitores e é configurado e controlado por meio de mensagens."
+"description[ru]" = "bspwm - это тайлинговый оконный менеджер, который представляет окна как листья полного двоичного дерева. bspwm поддерживает несколько мониторов и настраивается и управляется с помощью сообщений."
+"description[zh_CN]" = "bspwm 是一个平铺窗口管理器，它将窗口表示为完整二叉树的叶子。 bspwm 支持多个监视器，并通过消息进行配置和控制。"
+"description[ja]" = "bspwmは、ウィンドウを完全な二分木の葉として表すタイル型ウィンドウマネージャーです。 bspwmは複数のモニターをサポートし、メッセージを介して構成および制御されます。"
+desktop = "bspwm"
+platform = "desktop"
+hidden = false
+selected = false
+critical = true
+packages = [
+  "cachyos-picom-config",
+  "bspwm",
+  "sxhkd",
+  "polybar",
+  "ly",
+  "alacritty",
+  "openssh",
+  "xorg-server",
+  "xorg-xinit",
+  "xorg-xrandr",
+]
+
+[[netinstall.group]]
+name = "Openbox"
+description = "Openbox is a highly configurable, floating window manager with extensive standards support."
+"description[de]" = "Openbox ist ein hochgradig konfigurierbarer, floating Windowmanager mit umfassender Unterstützung von Standards."
+"description[fr]" = "Openbox est un gestionnaire de fenêtres flottantes hautement configurable avec une prise en charge étendue des normes."
+"description[it]" = "Openbox è un gestore di finestre mobile altamente configurabile con un ampio supporto di standard."
+"description[es]" = "Openbox es un administrador de ventanas flotantes altamente configurable con un amplio soporte de estándares."
+"description[pt_BR]" = "Openbox é um gerenciador de janelas flutuante altamente configurável, com amplo suporte a padrões."
+"description[ru]" = "Openbox - это легко настраиваемый диспетчер плавающих окон с обширной поддержкой стандартов."
+"description[zh_CN]" = "Openbox 是一個高度可配置的浮動窗口管理器，具有廣泛的標準支持。"
+"description[ja]" = "Openboxは、高度に構成可能なフローティングウィンドウマネージャーであり、広範な標準をサポートしています。"
+desktop = "openbox"
+platform = "desktop"
+hidden = false
+selected = false
+critical = true
+packages = [
+  "obconf-qt",
+  "libwnck3",
+  "acpi",
+  "arandr",
+  "archlinux-xdg-menu",
+  "dex",
+  "dmenu",
+  "dunst",
+  "feh",
   "gvfs",
   "gvfs-afc",
   "gvfs-gphoto2",
   "gvfs-mtp",
   "gvfs-nfs",
   "gvfs-smb",
+  "jgmenu",
+  "jq",
   "lightdm",
   "lightdm-slick-greeter",
-  "nemo",
-  "nemo-fileroller",
-  "network-manager-applet",
-  "sushi",
-  "totem",
-  "xdg-user-dirs-gtk"
-]
-
-[desktop.cosmic]
-# should be equal to netinstall cosmic section group in GUI installer
-packages = [
-  "cosmic-app-library",
-  "cosmic-applets",
-  "cosmic-bg",
-  "cosmic-comp",
-  "cosmic-files",
-  "cosmic-greeter",
-  "cosmic-icon-theme",
-  "cosmic-launcher",
-  "cosmic-notifications",
-  "cosmic-osd",
-  "cosmic-panel",
-  "cosmic-player",
-  "cosmic-randr",
-  "cosmic-screenshot",
-  "cosmic-session",
-  "cosmic-settings",
-  "cosmic-settings-daemon",
-  "cosmic-terminal",
-  "cosmic-text-editor",
-  "cosmic-wallpapers",
-  "cosmic-workspaces",
-  "notification-daemon",
-  "cosmic-greeter",
-  "xdg-desktop-portal-cosmic",
-  "xorg-xwayland"
-]
-
-[desktop.niri]
-# should be equal to netinstall niri section group in GUI installer
-packages = [
-  "cachyos-niri-noctalia",
-  "sddm"
-]
-
-[desktop.xorg]
-# should be equal to netinstall "X-system" subgroup in GUI installer
-packages = [
-  "libwnck3",
-  "mesa-utils",
-  "xorg-xdpyinfo",
-  "xorg-server",
-  "xorg-xinit",
-  "xorg-xinput",
-  "xorg-xkill",
-  "xorg-xrandr"
-]
-
-[[netinstall.group]]
-name = "Gaming Support"
-description = "Steam, Lutris, Wine and the CachyOS gaming meta-packages."
-icon = "gamepad"
-bundle = true
-selected = false
-packages = [
-  "cachyos-gaming-meta",
-  "cachyos-gaming-applications",
-]
-
-[[netinstall.group]]
-name = "Multimedia & Codecs"
-description = "Media players and audio/video codecs for everyday playback."
-icon = "movie"
-bundle = true
-selected = false
-packages = [
-  "vlc",
+  "lxappearance",
   "mpv",
-  "vlc-plugins-all",
+  "network-manager-applet",
+  "openbox",
+  "pasystray",
+  "picom",
+  "polkit-gnome",
+  "rofi",
+  "scrot",
+  "slock",
+  "sysstat",
+  "thunar",
+  "thunar-archive-plugin",
+  "thunar-media-tags-plugin",
+  "thunar-volman",
+  "tint2",
+  "ttf-nerd-fonts-symbols",
+  "tumbler",
+  "xbindkeys",
+  "xcursor-neutral",
+  "xdg-user-dirs-gtk",
+  "xed",
+  "xfce4-terminal",
 ]
 
 [[netinstall.group]]
-name = "Office Suite"
-description = "LibreOffice productivity suite with spell-checking."
-icon = "description"
-bundle = true
-selected = false
+name = "Firefox and language package"
+description = "Add firefox and language pack if possible"
+hidden = false
+selected = true
+critical = false
 packages = [
-  "libreoffice-fresh",
-  "hunspell",
-  "hunspell-en_us",
+  "firefox",
+  "firefox-i18n-$LOCALE",
+]
+
+[[netinstall.group]]
+name = "Printing-Support"
+description = "Support for printing (Cups)"
+icon = "printer"
+bundle = true
+platform = "desktop"
+hidden = false
+selected = false
+critical = true
+packages = [
+  "cups",
+  "cups-filters",
+  "cups-pdf",
+  "foomatic-db",
+  "foomatic-db-engine",
+  "foomatic-db-gutenprint-ppds",
+  "foomatic-db-nonfree",
+  "foomatic-db-nonfree-ppds",
+  "foomatic-db-ppds",
+  "ghostscript",
+  "gsfonts",
+  "gutenprint",
+  "system-config-printer",
+]
+
+[[netinstall.group]]
+name = "Support for HP Printer/Scanner"
+description = "Extra Packages for HP Printer/Scanner"
+icon = "scan"
+bundle = true
+platform = "desktop"
+hidden = false
+selected = false
+critical = true
+packages = [
+  "hplip",
+  "python-pyqt5",
+  "python-reportlab",
+  "cups",
+  "cups-filters",
+  "cups-pdf",
 ]
 
 [[netinstall.group]]
 name = "Accessibility Tools"
-description = "Screen reader and pointer aids for impaired vision."
-icon = "accessibility"
+description = "Screen reader and mouse tweaks (impaired vision)"
+icon = "accessible"
 bundle = true
+hidden = false
 selected = false
+critical = true
 packages = [
   "espeak-ng",
-  "orca",
   "mousetweaks",
+  "orca",
 ]
 
+[[netinstall.group]]
+name = "Plymouth"
+description = "Splash screen on boot"
+hidden = false
+selected = true
+critical = true
+packages = [
+  "plymouth",
+  "cachyos-plymouth-bootanimation",
+  "cachyos-plymouth-theme",
+]

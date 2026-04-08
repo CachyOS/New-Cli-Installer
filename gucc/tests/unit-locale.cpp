@@ -71,6 +71,28 @@ TEST_CASE("locale")
 
             fs::remove_all(folder_testpath);
         }
+        SECTION("set locale with separate formats")
+        {
+            fs::create_directories(folder_path);
+            fs::copy_file(GUCC_TEST_DIR "/files/locale.gen", dest_locale_gen, fs::copy_options::overwrite_existing);
+
+            REQUIRE(gucc::locale::prepare_locale_set("en_US.UTF-8"sv, folder_testpath, "ru_RU.UTF-8"sv));
+            CHECK_EQ(gucc::file_utils::read_whole_file(dest_locale_conf), R"(LANG="en_US.UTF-8"
+LC_NUMERIC="ru_RU.UTF-8"
+LC_TIME="ru_RU.UTF-8"
+LC_MONETARY="ru_RU.UTF-8"
+LC_PAPER="ru_RU.UTF-8"
+LC_NAME="ru_RU.UTF-8"
+LC_ADDRESS="ru_RU.UTF-8"
+LC_TELEPHONE="ru_RU.UTF-8"
+LC_MEASUREMENT="ru_RU.UTF-8"
+LC_IDENTIFICATION="ru_RU.UTF-8"
+LC_MESSAGES="en_US.UTF-8"
+)"sv);
+            CHECK_EQ(filtered_res(gucc::file_utils::read_whole_file(dest_locale_gen)), "en_US.UTF-8 UTF-8\nru_RU.UTF-8 UTF-8\n"sv);
+
+            fs::remove_all(folder_testpath);
+        }
         SECTION("set locale at invalid file path")
         {
             REQUIRE_FALSE(gucc::locale::prepare_locale_set("ru_RU.UTF-8"sv, folder_testpath));

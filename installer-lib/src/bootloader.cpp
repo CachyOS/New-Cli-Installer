@@ -11,10 +11,10 @@
 #include "gucc/file_utils.hpp"
 #include "gucc/io_utils.hpp"
 #include "gucc/kernel_params.hpp"
-#include "gucc/mount_partitions.hpp"
 #include "gucc/mtab.hpp"
 #include "gucc/pacman.hpp"
 #include "gucc/string_utils.hpp"
+#include "gucc/systemd_services.hpp"
 
 #include <expected>     // for unexpected
 #include <filesystem>   // for exists, create_directory
@@ -70,38 +70,6 @@ auto probe_target_root(std::string_view mountpoint) noexcept -> std::expected<Ta
     };
 }
 
-class HostLvmBind final {
- public:
-    HostLvmBind() noexcept {
-        std::error_code ec{};
-        fs::create_directory(kPath, ec);
-        auto bind = gucc::mount::ScopedMount::bind("/run/lvm"sv, kPath);
-        if (!bind) {
-            spdlog::warn("failed to bind-mount /run/lvm at {}: {}", kPath, bind.error().context);
-            return;
-        }
-        m_bind.emplace(*std::move(bind));
-    }
-    ~HostLvmBind() {
-        m_bind.reset();
-        std::error_code ec{};
-        fs::remove(kPath, ec);
-    }
-    HostLvmBind(const HostLvmBind&)                    = delete;
-    HostLvmBind(HostLvmBind&&)                         = delete;
-    auto operator=(const HostLvmBind&) -> HostLvmBind& = delete;
-    auto operator=(HostLvmBind&&) -> HostLvmBind&      = delete;
-
- private:
-    // TODO(vnepogodin): shouldn't be hardcoded mountpoint
-    static constexpr auto kPath = "/mnt/hostlvm"sv;
-    std::optional<gucc::mount::ScopedMount> m_bind;
-};
-
-auto grub_installer_path(std::string_view mountpoint) noexcept -> std::string {
-    return target_path(mountpoint, "/usr/bin/grub_installer.sh"sv);
-}
-
 // TODO(vnepogodin): plymouth related should probably be also removed/moved fully to gucc, or even out of installer at all
 auto build_default_cmdline(std::string_view mountpoint) noexcept -> std::string {
     auto cmdline = fmt::format(FMT_COMPILE("{}"), fmt::join(gucc::fs::kDefaultKernelParams, " "));
@@ -143,11 +111,10 @@ auto root_partition(const InstallContext& ctx, const TargetRoot& root) noexcept 
 
 auto configure_grub_common(gucc::bootloader::GrubConfig& grub_config,
     gucc::bootloader::GrubInstallConfig& grub_install_config,
-    const InstallContext& ctx, const TargetRoot& root, std::string_view base_pkgs) noexcept
+    const InstallContext& ctx, const TargetRoot& root, std::vector<std::string> packages) noexcept
     -> std::expected<void, std::string> {
     const auto& mountpoint = ctx.mountpoint;
     const bool is_zfs      = root.mount.fstype == "zfs"sv;
-    auto packages          = std::string{base_pkgs};
 
     if (is_zfs) {
         std::error_code ec{};
@@ -172,18 +139,13 @@ auto configure_grub_common(gucc::bootloader::GrubConfig& grub_config,
         }
         // grub-btrfs only makes sense when booting a subvolume
         if (root.is_btrfs_subvol()) {
-            packages += " grub-btrfs"sv;
+            packages.emplace_back("grub-btrfs"s);
         }
-        packages += " grub-hook"sv;
+        packages.emplace_back("grub-hook"s);
     }
-
-    const auto& installer_path = grub_installer_path(mountpoint);
-    const auto& bash_code      = fmt::format(FMT_COMPILE("#!/bin/bash\nln -s /hostlvm /run/lvm\npacman -S --noconfirm --needed {}\n"), packages);
-    if (auto res = lift(gucc::file_utils::write_file(installer_path, bash_code)); !res) {
+    if (auto res = cachyos::installer::install_packages(packages, mountpoint, ctx.hostcache); !res) {
         return res;
     }
-    std::error_code ec{};
-    fs::permissions(installer_path, fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec, fs::perm_options::add, ec);
 
     // grub-mkconfig writes root= itself
     if (auto unlock = gucc::fs::luks_root_param(root_partition(ctx, root), uses_systemd_hooks(root))) {
@@ -204,23 +166,14 @@ auto configure_grub_common(gucc::bootloader::GrubConfig& grub_config,
 
 auto install_grub_with(const InstallContext& ctx, const TargetRoot& root,
     gucc::bootloader::GrubConfig& grub_config, gucc::bootloader::GrubInstallConfig& grub_install_config,
-    std::string_view base_pkgs) noexcept -> std::expected<void, std::string> {
+    std::vector<std::string> base_pkgs) noexcept -> std::expected<void, std::string> {
     grub_config.cmdline_linux_default = build_default_cmdline(ctx.mountpoint);
     grub_install_config.do_recheck    = true;
     grub_install_config.is_removable  = root.is_removable;
 
-    if (auto res = configure_grub_common(grub_config, grub_install_config, ctx, root, base_pkgs); !res) {
+    if (auto res = configure_grub_common(grub_config, grub_install_config, ctx, root, std::move(base_pkgs)); !res) {
         return res;
     }
-    {
-        const HostLvmBind host_lvm{};
-        if (auto res = cachyos::installer::arch_chroot({"/usr/bin/grub_installer.sh"s}, ctx.mountpoint); !res) {
-            spdlog::warn("grub_installer.sh: {}", res.error());
-        }
-    }
-    std::error_code ec{};
-    fs::remove(grub_installer_path(ctx.mountpoint), ec);
-
     return lift(gucc::bootloader::install_grub(grub_config, grub_install_config, ctx.mountpoint));
 }
 
@@ -235,7 +188,7 @@ auto install_grub_uefi(const InstallContext& ctx, const TargetRoot& root, std::s
         .efi_directory = ctx.uefi_mount,
         .bootloader_id = std::string{bootid},
     };
-    if (auto res = install_grub_with(ctx, root, grub_config, grub_install_config, "grub efibootmgr dosfstools"sv); !res) {
+    if (auto res = install_grub_with(ctx, root, grub_config, grub_install_config, {"grub"s, "efibootmgr"s, "dosfstools"s}); !res) {
         return res;
     }
 
@@ -277,7 +230,7 @@ auto install_grub_bios(const InstallContext& ctx, const TargetRoot& root) noexce
     if (auto res = gucc::bootloader::clear_bios_boot(ctx.device); !res) {
         spdlog::warn("Failed to clear the BIOS boot of {}: {}", ctx.device, res.error().context);
     }
-    return install_grub_with(ctx, root, grub_config, grub_install_config, "grub os-prober"sv);
+    return install_grub_with(ctx, root, grub_config, grub_install_config, {"grub"s, "os-prober"s});
 }
 
 auto kernel_params(const InstallContext& ctx, const TargetRoot& root) noexcept
@@ -360,6 +313,50 @@ auto install_systemd_boot(const InstallContext& ctx, const TargetRoot& root) noe
     return {};
 }
 
+// as Calamares bootloader-post-setup
+auto setup_limine_snapper(const InstallContext& ctx) noexcept -> std::expected<void, std::string> {
+    const auto& mountpoint = ctx.mountpoint;
+    if (auto res = cachyos::installer::install_packages({"cachyos-snapper-support", "limine-snapper-sync"}, mountpoint, ctx.hostcache); !res) {
+        return res;
+    }
+
+    const auto& conf_path = target_path(mountpoint, "/etc/limine-snapper-sync.conf"sv);
+    if (std::error_code ec{}; !fs::exists(conf_path, ec)) {
+        spdlog::warn("{} not found, skipping limine snapshot entries", conf_path);
+        return {};
+    }
+    const auto& conf = gucc::conf::set_directive(gucc::file_utils::read_whole_file(conf_path), "TARGET_OS_NAME"sv, R"(TARGET_OS_NAME="CachyOS")"sv, gucc::conf::KeyStyle::Assign);
+    if (auto res = lift(gucc::file_utils::write_file(conf_path, conf)); !res) {
+        return res;
+    }
+    if (auto res = lift(gucc::services::enable_systemd_service("limine-snapper-sync.service"sv, mountpoint)); !res) {
+        return res;
+    }
+
+    // snapshots boot read-only through an overlayfs, limine-update rebuilds the images
+    static constexpr auto kOverlayHook = "# This hook is necessary for the proper loading of Limine snapshots.\n"
+                                         "# Please do not touch unless you know what you are doing.\n"
+                                         "HOOKS+=(sd-btrfs-overlayfs)\n"sv;
+
+    const auto& hook_dir = target_path(mountpoint, "/etc/mkinitcpio.conf.d"sv);
+    if (auto res = lift(gucc::file_utils::create_directories(hook_dir)); !res) {
+        return res;
+    }
+    return lift(gucc::file_utils::write_file(fmt::format(FMT_COMPILE("{}/10-limine-snapper-sync.conf"), hook_dir), kOverlayHook));
+}
+
+auto limine_chainloads(const InstallContext& ctx, const TargetRoot& root) noexcept -> std::vector<gucc::bootloader::LimineChainload> {
+    if (ctx.disable_os_prober) {
+        return {};
+    }
+    const auto& output = gucc::utils::query_output("/usr/bin/os-prober"sv);
+    if (!output) {
+        spdlog::warn("os-prober failed, no other systems added to limine");
+        return {};
+    }
+    return gucc::bootloader::os_prober_chainloads(*output, root.devices, ctx.is_uefi(), ctx.mountpoint);
+}
+
 auto install_limine(const InstallContext& ctx, const TargetRoot& root) noexcept
     -> std::expected<void, std::string> {
     spdlog::info("Installing Limine...");
@@ -370,17 +367,6 @@ auto install_limine(const InstallContext& ctx, const TargetRoot& root) noexcept
     if (!params) {
         return std::unexpected(std::move(params.error()));
     }
-
-    const bool is_efi_mode = ctx.is_uefi();
-    const gucc::bootloader::LimineInstallConfig limine_install_config{
-        .is_efi          = is_efi_mode,
-        .is_removable    = root.is_removable,
-        .root_mountpoint = mountpoint,
-        .boot_mountpoint = boot_mountpoint,
-        .kernel_params   = *std::move(params),
-        .bios_device     = is_efi_mode ? std::nullopt : std::optional{ctx.device},
-        .efi_directory   = ctx.uefi_mount,
-    };
 
     if (auto res = cachyos::installer::install_packages({"limine-mkinitcpio-hook"}, mountpoint, ctx.hostcache); !res) {
         return std::unexpected(fmt::format(FMT_COMPILE("failed to install limine-mkinitcpio-hook: {}"), res.error()));
@@ -396,15 +382,26 @@ auto install_limine(const InstallContext& ctx, const TargetRoot& root) noexcept
         spdlog::warn("Failed to copy limine splash: {}", res.error().context);
     }
 
-    if (auto res = lift(gucc::bootloader::install_limine(limine_install_config)); !res) {
-        return res;
-    }
-
-    // btrfs subvoles boot snapper support
+    // before install_limine, its final limine-update picks the snapshot setup up
     if (root.mount.fstype == "btrfs"sv) {
-        if (auto res = cachyos::installer::install_packages({"cachyos-snapper-support", "limine-snapper-sync"}, mountpoint, ctx.hostcache); !res) {
+        if (auto res = setup_limine_snapper(ctx); !res) {
             return res;
         }
+    }
+
+    const bool is_efi_mode = ctx.is_uefi();
+    const gucc::bootloader::LimineInstallConfig limine_install_config{
+        .is_efi          = is_efi_mode,
+        .is_removable    = root.is_removable,
+        .root_mountpoint = mountpoint,
+        .boot_mountpoint = boot_mountpoint,
+        .kernel_params   = *std::move(params),
+        .bios_device     = is_efi_mode ? std::nullopt : std::optional{ctx.device},
+        .efi_directory   = ctx.uefi_mount,
+        .chainloads      = limine_chainloads(ctx, root),
+    };
+    if (auto res = lift(gucc::bootloader::install_limine(limine_install_config)); !res) {
+        return res;
     }
 
     spdlog::info("Limine was installed");

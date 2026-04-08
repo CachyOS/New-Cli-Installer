@@ -39,11 +39,14 @@ inline constexpr std::array available_desktops{
     "mate"sv,      // Mate
     "qtile"sv,     // Qtile
     "sway"sv,      // Sway
-    "ukui"sv,      // UKUI
+    "mangowm"sv,   // MangoWM
     "wayfire"sv,   // Wayfire
+    "bspwm"sv,     // bspwm
+    "openbox"sv,   // Openbox
 };
 
-inline constexpr std::array available_filesystems{"ext4"sv, "btrfs"sv, "xfs"sv};
+/// Calamares partition.conf availableFileSystemTypes; the first is the default.
+inline constexpr std::array available_filesystems{"btrfs"sv, "xfs"sv, "ext4"sv, "f2fs"sv, "zfs"sv};
 
 inline constexpr std::array available_shells{"/bin/bash"sv, "/bin/zsh"sv, "/usr/bin/fish"sv};
 
@@ -113,6 +116,7 @@ constexpr auto bootloader_options(InstallContext::SystemMode mode) noexcept -> s
     if (mode == InstallContext::SystemMode::BIOS) {
         return {
             {.key = "grub"sv, .label = "GRUB"sv, .description = grub_desc},
+            {.key = "limine"sv, .label = "Limine"sv, .description = limine_desc},
         };
     }
     return {

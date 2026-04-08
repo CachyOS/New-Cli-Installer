@@ -12,7 +12,7 @@
 #include <ranges>       // for ranges::*
 #include <string>       // for string
 #include <string_view>  // for string_view
-#include <utility>      // for forward, forward_like
+#include <utility>      // for forward, forward_like, pair
 #include <vector>       // for vector
 
 /// @file partition_planner.hpp
@@ -183,6 +183,92 @@ struct LuksOpenRequest {
 /// Version comes from LuksOpenRequest::version.
 [[nodiscard]] auto open_encrypted_partition(const LuksOpenRequest& req) noexcept
     -> std::expected<void, std::string>;
+
+/// @brief An unallocated gap on a disk.
+struct FreeSpaceRegion {
+    std::uint64_t start_bytes{};  ///< first byte
+    std::uint64_t end_bytes{};    ///< last byte, inclusive
+    std::uint64_t size_bytes{};
+};
+
+/// @brief Free gaps on @p device, derived from lsblk so it works without root.
+[[nodiscard]] auto list_free_space(std::string_view device) noexcept -> std::vector<FreeSpaceRegion>;
+
+/// @brief An existing partition on a disk.
+struct PartitionEntry {
+    std::uint32_t number{};       ///< 1-based partition number
+    std::uint64_t start_bytes{};  ///< first byte
+    std::uint64_t end_bytes{};    ///< last byte, inclusive
+    std::uint64_t size_bytes{};
+    std::string device;          ///< partition node, e.g. /dev/nvme0n1p2
+    std::string fstype;          ///< empty if none
+    std::string flags;           ///< parted-style, e.g. "boot, esp"
+    std::string part_type;       ///< e.g. "EFI System"
+    std::string label;           ///< filesystem label
+    std::uint64_t used_bytes{};  ///< 0 unless mounted
+    std::vector<std::string> mountpoints;  ///< on the live system
+};
+
+/// @brief Gaps of at least 1 MiB on a @p total byte disk, keeping 1 MiB clear
+/// of either edge. @p partitions are sorted by start; empty ones are skipped.
+[[nodiscard]] auto free_regions(std::uint64_t total, const std::vector<PartitionEntry>& partitions) noexcept
+    -> std::vector<FreeSpaceRegion>;
+
+/// @brief Partitions of @p device ordered by start.
+[[nodiscard]] auto list_partitions(std::string_view device) noexcept -> std::vector<PartitionEntry>;
+
+/// @brief {minimum, current} size partition @p number can be shrunk between.
+///
+/// The minimum keeps max(1 GiB, 10%) headroom over what the filesystem needs.
+/// Refuses mounted partitions and filesystems other than ext4 and ntfs.
+[[nodiscard]] auto shrinkable_bounds(std::string_view device, std::uint32_t number,
+    std::string_view fstype, std::uint64_t current_size_bytes) noexcept
+    -> std::expected<std::pair<std::uint64_t, std::uint64_t>, std::string>;
+
+using PartitionOp = cachyos::installer::PartitionOp;
+using StagedMount = cachyos::installer::StagedMount;
+
+/// @brief Smallest size shrinkable_bounds allows for one existing partition.
+struct ShrinkLimit {
+    std::uint32_t number{};
+    std::uint64_t min_bytes{};
+};
+
+/// @brief The disk state validate_partition_plan checks a plan against.
+struct DiskSnapshot {
+    std::string device;  ///< e.g. /dev/sda
+    std::uint64_t size_bytes{};
+    std::string table_type;  ///< "gpt", "dos", or empty without a table
+    std::vector<PartitionEntry> partitions;
+    /// one per partition a Resize op names
+    std::vector<ShrinkLimit> shrink_limits;
+};
+
+/// @brief Every problem that would make @p ops or @p mounts fail on @p disk.
+///
+/// Replays @p ops on a copy of the table: creates must land in free space,
+/// numbered ops must name a partition that exists at that point, nothing
+/// mounted is touched, resizes only shrink ext4/ntfs above their limit. Then
+/// checks @p mounts: exactly one "/", an ESP on UEFI, no duplicate
+/// mountpoints or devices, complete LUKS settings. New partitions get the
+/// lowest free number, as parted assigns them.
+[[nodiscard]] auto validate_partition_plan(const DiskSnapshot& disk,
+    const std::vector<PartitionOp>& ops,
+    const std::vector<StagedMount>& mounts,
+    bool is_efi) noexcept
+    -> std::expected<void, std::vector<std::string>>;
+
+/// @brief Validate, then run @p ops in order on @p device and finalize
+/// @p mounts into the selections partition_strategy::ApplyLayout takes.
+///
+/// Ops that address a `number` see the table as it is when they run.
+/// Refuses before the first op when validate_partition_plan finds anything.
+/// @warning destructive, needs root.
+[[nodiscard]] auto apply_partition_plan(std::string_view device,
+    const std::vector<PartitionOp>& ops,
+    const std::vector<StagedMount>& mounts,
+    bool is_efi) noexcept
+    -> std::expected<MountSelections, std::string>;
 
 /// @brief All the layout choices a frontend wizard has collected.
 ///
