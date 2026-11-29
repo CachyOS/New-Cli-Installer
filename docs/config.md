@@ -80,7 +80,7 @@ key, and enumerated values (`bootloader`, `fs_name`, `hw_clock`) are validated.
 | `autologin` | bool | `false` | - | Enable display-manager autologin |
 | `user_groups` | array | defaults | - | Supplementary groups for the user |
 | `hw_clock` | string | `utc` | - | Hardware clock: `"utc"` or `"localtime"` |
-| `chwd` | bool | `true` | - | Run `chwd -a` hardware-driver profiles |
+| `chwd` | bool | `true` (`false` for server) | - | Run `chwd -a` hardware-driver profiles |
 | `carry_network` | bool | `true` | - | Carry live NetworkManager connections into target |
 | `os_prober` | bool | `true` | - | Let GRUB detect other installed OSes |
 | `netinstall_groups` | array | - | - | Optional package groups to install (see `net-profiles.toml`) |

@@ -235,6 +235,7 @@ TEST_CASE("config parsing")
             auto cfg = parse_installer_config(R"({ "menus": 1, "server_mode": true })"sv);
             REQUIRE(cfg.has_value());
             CHECK(cfg->server_mode);
+            CHECK(!cfg->chwd);
             REQUIRE(cfg->server_profile.has_value());
             CHECK_EQ(*cfg->server_profile, "minimal");
         }
@@ -243,7 +244,15 @@ TEST_CASE("config parsing")
             auto cfg = parse_installer_config(R"({ "menus": 1, "server_profile": "cockpit" })"sv);
             REQUIRE(cfg.has_value());
             CHECK(cfg->server_mode);
+            CHECK(!cfg->chwd);
             CHECK_EQ(*cfg->server_profile, "cockpit");
+        }
+        SECTION("server allows explicit chwd override")
+        {
+            auto cfg = parse_installer_config(R"({ "menus": 1, "server_profile": "minimal", "chwd": true })"sv);
+            REQUIRE(cfg.has_value());
+            CHECK(cfg->server_mode);
+            CHECK(cfg->chwd);
         }
         SECTION("server with disabled server mode")
         {
@@ -255,6 +264,7 @@ TEST_CASE("config parsing")
             auto cfg = parse_installer_config(R"({ "menus": 1, "desktop": "kde" })"sv);
             REQUIRE(cfg.has_value());
             CHECK(!cfg->server_mode);
+            CHECK(cfg->chwd);
             CHECK(!cfg->server_profile.has_value());
         }
         SECTION("extras")
