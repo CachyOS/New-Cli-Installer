@@ -276,8 +276,8 @@ auto enable_services(const InstallContext& ctx) noexcept
         }
     }
 
-    // Enable the ufw firewall when installed
-    if (gucc::services::systemd_unit_exists("ufw", mountpoint)) {
+    // Enable the ufw firewall when installed (server installs configure ufw in ServerFirewall)
+    if (!ctx.resolved_server && gucc::services::systemd_unit_exists("ufw", mountpoint)) {
         const bool has_kdeconnect = std::filesystem::exists(gucc::utils::target_path(mountpoint, "/usr/bin/kdeconnect-cli"sv));
         if (auto res = gucc::firewall::enable_ufw(mountpoint, has_kdeconnect); !res) {
             spdlog::warn("Failed to enable ufw firewall: {}", res.error().context);
