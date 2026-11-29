@@ -9,6 +9,8 @@ profile_order = [
   "web",
   "container-host",
   "cockpit",
+  "vpn",
+  "dev-host",
 ]
 
 [server.base]
@@ -118,3 +120,45 @@ warnings = [
   "The Cockpit firewall page is unavailable because Server Edition uses ufw instead of firewalld.",
   "Access to port 9090 should be restricted to local network or/and VPN.",
 ]
+
+[server.profiles.vpn]
+name = "VPN Server"
+description = "WireGuard and Tailscale VPN host."
+packages = [
+  "wireguard-tools",
+  "qrencode",
+  "tailscale",
+]
+units = [
+  { name = "tailscaled.service", action = "enable" },
+]
+firewall_tcp_ports = []
+firewall_udp_ports = [51820]
+warnings = [
+  "WireGuard requires keys and /etc/wireguard/<iface>.conf before enabling wg-quick@<iface>.",
+  "Run 'sudo tailscale up' after first boot to authenticate Tailscale.",
+  "For VPN gateway/exit-node routing, enable IP forwarding (net.ipv4.ip_forward=1) and configure UFW forwarding rules.",
+]
+
+[server.profiles.dev-host]
+name = "Development Host"
+description = "Headless remote development and build server."
+packages = [
+  "git",
+  "tmux",
+  "neovim",
+  "cmake",
+  "meson",
+  "ninja",
+  "ccache",
+  "clang",
+  "lld",
+  "gdb",
+  "strace",
+  "jq",
+  "fd",
+]
+units = []
+firewall_tcp_ports = []
+firewall_udp_ports = []
+warnings = []
