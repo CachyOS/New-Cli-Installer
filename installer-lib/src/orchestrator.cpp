@@ -43,6 +43,8 @@ constexpr auto fatal_label(StepId step) noexcept -> std::string_view {
         return "System settings failed"sv;
     case StepId::Users:
         return "User creation failed"sv;
+    case StepId::Chwd:
+        return "Hardware driver installation failed"sv;
     case StepId::Initramfs:
         return "Initramfs generation failed"sv;
     case StepId::Bootloader:
