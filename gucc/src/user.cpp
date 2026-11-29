@@ -173,12 +173,12 @@ auto setup_user_environment(const UserAllInfo& info, std::string_view mountpoint
     }
 
     // only single user is supported for autologin
-    if (info.autologin && !info.display_manager.empty() && !info.users_info.empty()) {
+    if (info.autologin && info.display_manager && !info.users_info.empty()) {
         const auto& user_info = info.users_info[0];
         if (info.users_info.size() > 1) {
             spdlog::warn("Only single user is supported for autologin! Setting autologin for {}", user_info.username);
         }
-        if (auto res = enable_autologin(info.display_manager, user_info.username, mountpoint); !res) {
+        if (auto res = enable_autologin(*info.display_manager, user_info.username, mountpoint); !res) {
             spdlog::error("Failed to enable autologin for user {}", user_info.username);
             return res;
         }

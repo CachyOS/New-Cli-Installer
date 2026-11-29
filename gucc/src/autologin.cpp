@@ -104,12 +104,14 @@ auto set_session_autologin(std::string_view config_path, std::string_view userna
 
 namespace gucc::user {
 
-auto enable_autologin(std::string_view displaymanager, std::string_view username, std::string_view root_mountpoint, std::optional<std::string_view> desktop) noexcept -> Result<void> {
-    if (displaymanager == "gdm"sv) {
+auto enable_autologin(display_manager::Kind displaymanager, std::string_view username, std::string_view root_mountpoint, std::optional<std::string_view> desktop) noexcept -> Result<void> {
+    using display_manager::Kind;
+
+    switch (displaymanager) {
+    case Kind::Gdm:
         return set_config_values(utils::target_path(root_mountpoint, "/etc/gdm/custom.conf"sv), "daemon"sv,
             {{"AutomaticLoginEnable"sv, "True"sv}, {"AutomaticLogin"sv, username}});
-    }
-    if (displaymanager == "lightdm"sv) {
+    case Kind::Lightdm:
         if (auto res = set_config_values(utils::target_path(root_mountpoint, "/etc/lightdm/lightdm.conf"sv), "Seat:*"sv,
                 {{"autologin-user"sv, username}, {"autologin-user-timeout"sv, "0"sv}});
             !res) {
@@ -119,15 +121,16 @@ auto enable_autologin(std::string_view displaymanager, std::string_view username
             return res;
         }
         return utils::arch_chroot_or_error({"/usr/bin/gpasswd"s, "-a"s, std::string{username}, "autologin"s}, root_mountpoint, "add user to autologin group"sv);
-    }
-    if (displaymanager == "plasmalogin"sv) {
+    case Kind::Plasmalogin:
         return set_session_autologin("/etc/plasmalogin.conf"sv, username, root_mountpoint, desktop);
-    }
-    if (displaymanager == "sddm"sv) {
+    case Kind::Sddm:
         return set_session_autologin("/etc/sddm.conf"sv, username, root_mountpoint, desktop);
-    }
-    if (displaymanager == "lxdm"sv) {
+    case Kind::Lxdm:
         return set_config_values(utils::target_path(root_mountpoint, "/etc/lxdm/lxdm.conf"sv), "base"sv, {{"autologin"sv, username}});
+    case Kind::Ly:
+    case Kind::CosmicGreeter:
+        // no config yet or at all
+        return {};
     }
     return {};
 }

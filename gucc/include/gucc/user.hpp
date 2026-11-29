@@ -3,8 +3,10 @@
 
 #include "gucc/export.hpp"
 
+#include "gucc/display_manager.hpp"
 #include "gucc/error.hpp"
 
+#include <optional>     // for optional
 #include <string>       // for string
 #include <string_view>  // for string_view
 #include <vector>       // for vector
@@ -27,7 +29,7 @@ struct UserAllInfo final {
     std::vector<std::string> default_groups;
     std::string_view root_password;
     std::string_view hostname;
-    std::string_view display_manager;
+    std::optional<display_manager::Kind> display_manager;
     bool autologin = false;
 };
 
