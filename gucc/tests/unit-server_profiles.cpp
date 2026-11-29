@@ -67,6 +67,7 @@ TEST_CASE("server profiles")
         CHECK_EQ(parsed->default_kernel, "linux-cachyos-server");
         CHECK_EQ(parsed->profile_order, std::vector<std::string>{"minimal", "web", "container-host", "cockpit"});
 
+        CHECK(std::ranges::contains(parsed->baseline.packages, "cachyos-server-settings"sv));
         CHECK(std::ranges::contains(parsed->baseline.packages, "openssh"sv));
         CHECK(std::ranges::contains(parsed->baseline.packages, "ufw"sv));
         CHECK_EQ(parsed->baseline.firewall_tcp_ports, std::vector<std::uint16_t>{22});

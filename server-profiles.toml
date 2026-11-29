@@ -13,9 +13,9 @@ profile_order = [
 
 [server.base]
 packages = [
+  "cachyos-server-settings",
   "openssh",
   "ufw",
-  "haveged",
 ]
 
 units = [
@@ -24,8 +24,6 @@ units = [
 
   { name = "systemd-timesyncd", action = "enable" },
   { name = "fstrim.timer", action = "enable" },
-
-  { name = "haveged", action = "enable" },
 ]
 
 # permits ssh only

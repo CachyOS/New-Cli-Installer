@@ -11,7 +11,6 @@ packages = [
   "cachyos-v4-mirrorlist",
   "cachyos-v3-mirrorlist",
   "cachyos-rate-mirrors",
-  "cachyos-settings",
   "cryptsetup",
   "device-mapper",
   "diffutils",
@@ -201,7 +200,6 @@ units = [
   { name = "systemd-timesyncd", action = "enable" },
   { name = "sshd", action = "enable" },
   { name = "apparmor", action = "enable" },
-  { name = "haveged", action = "enable" },
   { name = "cronie", action = "enable" },
   { name = "pacman-init", action = "disable" },
 ]

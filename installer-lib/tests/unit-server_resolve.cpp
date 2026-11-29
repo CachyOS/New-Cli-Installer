@@ -62,6 +62,7 @@ TEST_CASE("init_server_profile")
 
         CHECK_EQ(resolved.id, "web");
 
+        CHECK(std::ranges::contains(resolved.packages, "cachyos-server-settings"s));
         CHECK(std::ranges::contains(resolved.packages, "openssh"s));
         CHECK(std::ranges::contains(resolved.packages, "nginx"s));
         CHECK(std::ranges::contains(resolved.packages, "certbot-nginx"s));
