@@ -121,7 +121,7 @@ auto set_root_password(std::string_view password, std::string_view mountpoint) n
     return lift(gucc::user::set_root_password(password, mountpoint));
 }
 
-auto enable_autologin(std::string_view dm, std::string_view username, std::string_view mountpoint) noexcept
+auto enable_autologin(gucc::display_manager::Kind dm, std::string_view username, std::string_view mountpoint) noexcept
     -> std::expected<void, std::string> {
     return lift(gucc::user::enable_autologin(dm, username, mountpoint), "failed to enable autologin");
 }

@@ -5,6 +5,9 @@
 
 #include "cachyos/types.hpp"
 
+// import gucc
+#include "gucc/display_manager.hpp"
+
 #include <expected>     // for expected
 #include <string>       // for string
 #include <string_view>  // for string_view
@@ -35,7 +38,7 @@ struct InstallerInputs {
     -> std::expected<void, std::string>;
 
 /// Enables autologin for the specified display manager and user.
-[[nodiscard]] auto enable_autologin(std::string_view dm, std::string_view username, std::string_view mountpoint) noexcept
+[[nodiscard]] auto enable_autologin(gucc::display_manager::Kind dm, std::string_view username, std::string_view mountpoint) noexcept
     -> std::expected<void, std::string>;
 
 }  // namespace cachyos::installer

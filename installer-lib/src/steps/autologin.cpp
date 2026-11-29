@@ -28,11 +28,10 @@ auto autologin(const UserSettings& user, const InstallContext& ctx) noexcept -> 
         return std::unexpected("no display manager installed on target"s);
     }
 
-    const auto dm_name = gucc::display_manager::to_string(*dm);
     // TODO(vnepogodin): context keeps "no desktop" as empty string
     const auto desktop = ctx.desktop.empty() ? std::nullopt : std::optional<std::string_view>{ctx.desktop};
-    return lift(gucc::user::enable_autologin(dm_name, user.username, ctx.mountpoint, desktop),
-        fmt::format(FMT_COMPILE("enable_autologin failed for dm={} user={}"), dm_name, user.username));
+    return lift(gucc::user::enable_autologin(*dm, user.username, ctx.mountpoint, desktop),
+        fmt::format(FMT_COMPILE("enable_autologin failed for dm={} user={}"), gucc::display_manager::to_string(*dm), user.username));
 }
 
 }  // namespace cachyos::installer::steps
