@@ -22,6 +22,7 @@
 #include "gucc/block_devices.hpp"
 #include "gucc/bootloader.hpp"
 #include "gucc/btrfs.hpp"
+#include "gucc/display_manager.hpp"
 #include "gucc/error.hpp"
 #include "gucc/fs_utils.hpp"
 #include "gucc/io_utils.hpp"
@@ -531,8 +532,13 @@ void bios_bootloader() {
 
 void enable_autologin() {
     const auto target_root = utils::get_mountpoint();
-    const auto& dm         = utils::enabled_display_manager(target_root);
-    const auto& content    = fmt::format(FMT_COMPILE("This option enables autologin using {}.\n\nProceed?"), dm);
+    const auto& dm_name    = utils::enabled_display_manager(target_root);
+    const auto dm          = gucc::display_manager::from_string(dm_name);
+    if (!dm) {
+        detail::msgbox_widget(fmt::format(FMT_COMPILE("Autologin needs a known display manager, found '{}'."), dm_name));
+        return;
+    }
+    const auto& content = fmt::format(FMT_COMPILE("This option enables autologin using {}.\n\nProceed?"), dm_name);
     /* clang-format off */
     if (!detail::yesno_widget(content)) { return; }
     /* clang-format on */
@@ -543,7 +549,7 @@ void enable_autologin() {
     if (users.size() != 1) { return; }
     /* clang-format on */
 
-    utils::enable_autologin(dm, users.front());
+    utils::enable_autologin(*dm, users.front());
 }
 
 void tweaks_menu() noexcept {

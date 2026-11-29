@@ -661,7 +661,7 @@ void show_iwctl() noexcept {
     }
 }
 
-void enable_autologin([[maybe_unused]] std::string_view dm, [[maybe_unused]] std::string_view username) noexcept {
+void enable_autologin([[maybe_unused]] gucc::display_manager::Kind dm, [[maybe_unused]] std::string_view username) noexcept {
 #ifdef NDEVENV
     const auto result = cachyos::installer::enable_autologin(dm, username, utils::get_mountpoint());
     if (!result) {
