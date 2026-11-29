@@ -373,6 +373,9 @@ auto parse_installer_config(std::string_view json_content) noexcept
         spdlog::warn("'server_mode' is deprecated. maped to server_profile minimal");
         config.server_profile = "minimal";
     }
+    if (config.server_mode && !doc.HasMember("chwd")) {
+        config.chwd = false;
+    }
 
     // Parse partitions (optional, but required in headless mode)
     if (doc.HasMember("partitions")) {
