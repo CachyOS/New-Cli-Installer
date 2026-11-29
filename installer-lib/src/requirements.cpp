@@ -7,7 +7,7 @@
 #include "gucc/memory.hpp"
 #include "gucc/system_query.hpp"
 
-#include <unistd.h>       // for getuid
+#include <unistd.h>  // for getuid
 
 #include <cstdint>  // for uint64_t
 
@@ -36,7 +36,7 @@ using namespace std::string_view_literals;
 using namespace cachyos::installer;
 
 namespace {
-constexpr auto kPowerSupplyPath      = "/sys/class/power_supply"sv;
+constexpr auto kPowerSupplyPath = "/sys/class/power_supply"sv;
 
 // Calamares applies a ~5% margin when comparing reported totalram against the
 // configured threshold.

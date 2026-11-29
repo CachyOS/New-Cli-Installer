@@ -28,9 +28,9 @@ using namespace std::string_view_literals;
 namespace {
 
 using cachyos::installer::InstallerConfig;
+using cachyos::installer::partition_fs_name;
 using cachyos::installer::PartitionConfig;
 using cachyos::installer::PartitionType;
-using cachyos::installer::partition_fs_name;
 
 struct NumberedPartition final {
     std::uint32_t number{};
