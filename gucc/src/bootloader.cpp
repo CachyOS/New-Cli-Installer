@@ -7,8 +7,10 @@
 #include "gucc/kernel_params.hpp"
 #include "gucc/string_utils.hpp"
 
-#include <ranges>  // for ranges::*
-#include <string>  // for string
+#include <filesystem>  // for path
+#include <ranges>      // for ranges::*
+#include <string>      // for string
+#include <variant>     // for get, get_if
 
 #include <fmt/compile.h>
 #include <fmt/format.h>
@@ -120,14 +122,9 @@ GRUB_DISABLE_RECOVERY=true
 # operating systems.
 #GRUB_DISABLE_OS_PROBER=false
 )"sv;
+// CachyOS Limine theme, only written with a wallpaper
 // NOLINTNEXTLINE
-static constexpr auto LIMINE_DEFAULT_CONFIG = R"(# Limine boot loader configuration
-timeout: 5
-# entry 1 is the "/+CachyOS" directory, which cannot boot; 2 is its first kernel
-default_entry: 2
-remember_last_entry: yes
-
-# CachyOS Limine theme
+static constexpr auto LIMINE_THEME = R"(# CachyOS Limine theme
 # Author: diegons490 (https://github.com/diegons490/cachyos-limine-theme)
 term_palette: 1e1e2e;f38ba8;a6e3a1;f9e2af;89b4fa;f5c2e7;94e2d5;cdd6f4
 term_palette_bright: 585b70;f38ba8;a6e3a1;f9e2af;89b4fa;f5c2e7;94e2d5;cdd6f4
@@ -136,7 +133,6 @@ term_foreground: cdd6f4
 term_background_bright: ffffffff
 term_foreground_bright: cdd6f4
 interface_branding:
-wallpaper: boot():/limine-splash.png
 )"sv;
 
 constexpr auto convert_boolean_val(std::string_view needle, bool value) noexcept -> std::string_view {
@@ -369,6 +365,40 @@ auto install_refind(const RefindInstallConfig& refind_install_config) noexcept -
     return bootloader::refind_write_extra_kern_strings(extra_refind_config_path, refind_install_config.extra_kernel_versions);
 }
 
+auto gen_limine_config(const LimineInstallConfig& limine_install_config, std::string_view machine_id, std::optional<std::string_view> wallpaper_file) noexcept -> std::string {
+    // NOTE: entry 1 is the OS directory, which cannot boot. 2 is its first kernel
+    std::string result{"timeout: 5\ndefault_entry: 2\n"};
+    if (limine_install_config.is_efi) {
+        result += "remember_last_entry: yes\n"sv;
+    }
+    if (limine_install_config.interface_rotation) {
+        result += fmt::format(FMT_COMPILE("interface_rotation: {}\n"), *limine_install_config.interface_rotation);
+    }
+    result += '\n';
+
+    if (wallpaper_file) {
+        result += LIMINE_THEME;
+        result += fmt::format(FMT_COMPILE("wallpaper: boot():/{}\n\n"), *wallpaper_file);
+    }
+
+    result += fmt::format(FMT_COMPILE("comment: machine-id={}\n/+{}\n"), machine_id, limine_install_config.os_name);
+
+    if (limine_install_config.other_entries.empty()) {
+        return result;
+    }
+    result += "/+Other systems and bootloaders\n"sv;
+    for (const auto& entry : limine_install_config.other_entries) {
+        if (const auto* efi = std::get_if<LimineEfiChainload>(&entry)) {
+            result += fmt::format(FMT_COMPILE("//{}\n\tprotocol: efi_chainload\n\timage_path: guid({}):{}\n"), efi->name, efi->partuuid, efi->efi_path);
+        } else {
+            const auto& bios = std::get<LimineBiosChainload>(entry);
+            result += fmt::format(FMT_COMPILE("//{}\n\tprotocol: bios_chainload\n\t{}: {}\n\tpartition: {}\n"),
+                bios.name, bios.is_gpt ? "gpt_uuid"sv : "mbr_id"sv, bios.disk_id, bios.partition);
+        }
+    }
+    return result;
+}
+
 auto gen_limine_entry_config(const std::vector<std::string>& kernel_params, std::optional<std::string_view> esp_path) noexcept -> std::string {
     const auto& kernel_params_str = utils::join(kernel_params, ' ');
 
@@ -383,9 +413,25 @@ auto gen_limine_entry_config(const std::vector<std::string>& kernel_params, std:
 }
 
 auto install_limine(const LimineInstallConfig& limine_install_config) noexcept -> Result<void> {
-    // Write limine.conf theme/base config to the boot partition
+    // limine-entry-tool finds its OS entry by this id
+    const auto& machine_id = file_utils::read_first_line(utils::target_path(limine_install_config.root_mountpoint, "/etc/machine-id"sv));
+    if (machine_id.empty()) {
+        return make_error(ErrorCode::FileIo, FMT_COMPILE("limine: no /etc/machine-id under '{}'"), limine_install_config.root_mountpoint);
+    }
+
+    // the theme without its wallpaper on the boot partition is worse than no theme..
+    std::optional<std::string> wallpaper_file{};
+    if (const auto& splash = limine_install_config.splash_path) {
+        auto file_name = std::filesystem::path{*splash}.filename().string();
+        if (auto res = file_utils::copy_file(*splash, utils::target_path(limine_install_config.boot_mountpoint, file_name)); res) {
+            wallpaper_file = std::move(file_name);
+        } else {
+            spdlog::warn("Skipping limine theme: {}", to_string(res.error()));
+        }
+    }
+
     const auto& limine_config_path = utils::target_path(limine_install_config.boot_mountpoint, "/limine.conf"sv);
-    if (auto res = file_utils::write_file(limine_config_path, LIMINE_DEFAULT_CONFIG); !res) {
+    if (auto res = file_utils::write_file(limine_config_path, bootloader::gen_limine_config(limine_install_config, machine_id, wallpaper_file)); !res) {
         return res;
     }
 

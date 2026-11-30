@@ -10,6 +10,7 @@
 #include <optional>     // for optional
 #include <string>       // for string
 #include <string_view>  // for string_view
+#include <variant>      // for variant
 #include <vector>       // for vector
 
 GUCC_EXPORT_BEGIN
@@ -87,6 +88,22 @@ struct SystemdBootInstallConfig final {
     std::vector<std::string> kernel_params;
 };
 
+struct LimineEfiChainload final {
+    std::string name;
+    std::string partuuid;
+    std::string efi_path;
+};
+
+struct LimineBiosChainload final {
+    std::string name;
+    // partition table id (lsblk PTUUID): disk GUID on GPT, 32-bit hex on MBR
+    std::string disk_id;
+    bool is_gpt{};
+    std::uint32_t partition{};
+};
+
+using LimineChainload = std::variant<LimineEfiChainload, LimineBiosChainload>;
+
 struct LimineInstallConfig final {
     bool is_efi{true};
     bool is_removable{};
@@ -97,6 +114,14 @@ struct LimineInstallConfig final {
     std::optional<std::string> bios_device{};
     // ESP path for /etc/default/limine
     std::optional<std::string> efi_directory{};
+    // copied next to limine.conf, the theme is written only if that succeeds
+    std::optional<std::string> splash_path;
+    // OS entry name limine-entry-tool adds kernels under
+    std::string os_name{"Linux"};
+    // 0, 90, 180 or 270
+    std::optional<std::uint16_t> interface_rotation;
+    // listed under "Other systems and bootloaders"
+    std::vector<LimineChainload> other_entries;
 };
 
 struct RefindInstallConfig final {
@@ -130,6 +155,9 @@ auto install_refind(const RefindInstallConfig& refind_install_config) noexcept -
 
 // Installs Limine on system
 auto install_limine(const LimineInstallConfig& limine_install_config) noexcept -> Result<void>;
+
+// Generate limine.conf
+auto gen_limine_config(const LimineInstallConfig& limine_install_config, std::string_view machine_id, std::optional<std::string_view> wallpaper_file) noexcept -> std::string;
 
 // Generate /etc/default/limine (limine entry) content
 auto gen_limine_entry_config(const std::vector<std::string>& kernel_params, std::optional<std::string_view> esp_path = std::nullopt) noexcept -> std::string;
