@@ -18,9 +18,7 @@
 #include "gucc/pacman.hpp"
 #include "gucc/ranges_utils.hpp"
 #include "gucc/string_utils.hpp"
-#include "gucc/system_query.hpp"
 
-#include <cstdint>      // for uint16_t
 #include <expected>     // for unexpected
 #include <filesystem>   // for exists, create_directory
 #include <optional>     // for optional
@@ -366,7 +364,7 @@ auto install_systemd_boot(const InstallContext& ctx, const TargetRoot& root) noe
 }
 
 // we rotate limine screen for handhelds on calamares so do the same here
-auto limine_rotation() noexcept -> std::optional<std::uint16_t> {
+auto limine_rotation() noexcept -> std::optional<gucc::display::Rotation> {
     if (gucc::utils::trim(gucc::file_utils::read_first_line("/etc/edition-tag"sv)) != "handheld"sv) {
         return std::nullopt;
     }

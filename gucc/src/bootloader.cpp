@@ -10,6 +10,7 @@
 #include <filesystem>  // for path
 #include <ranges>      // for ranges::*
 #include <string>      // for string
+#include <utility>     // for to_underlying
 #include <variant>     // for get, get_if
 
 #include <fmt/compile.h>
@@ -234,8 +235,8 @@ auto install_systemd_boot(const SystemdBootInstallConfig& config) noexcept -> Re
     }
 
     // Write /etc/kernel/cmdline
-    const auto& cmdline_path  = utils::target_path(config.root_mountpoint, "/etc/kernel/cmdline"sv);
-    const auto& cmdline       = fmt::format(FMT_COMPILE("{}\n"), utils::join(config.kernel_params, ' '));
+    const auto& cmdline_path = utils::target_path(config.root_mountpoint, "/etc/kernel/cmdline"sv);
+    const auto& cmdline      = fmt::format(FMT_COMPILE("{}\n"), utils::join(config.kernel_params, ' '));
     if (auto res = file_utils::write_file(cmdline_path, cmdline); !res) {
         return res;
     }
@@ -372,7 +373,7 @@ auto gen_limine_config(const LimineInstallConfig& limine_install_config, std::st
         result += "remember_last_entry: yes\n"sv;
     }
     if (limine_install_config.interface_rotation) {
-        result += fmt::format(FMT_COMPILE("interface_rotation: {}\n"), *limine_install_config.interface_rotation);
+        result += fmt::format(FMT_COMPILE("interface_rotation: {}\n"), std::to_underlying(*limine_install_config.interface_rotation));
     }
     result += '\n';
 
