@@ -10,10 +10,17 @@ GUCC_EXPORT_BEGIN
 
 namespace gucc::display {
 
-/// @brief Clockwise degrees (90, 180, 270) that turn output on a panel mounted
+enum class Rotation : std::uint16_t {
+    Degrees0   = 0,
+    Degrees90  = 90,
+    Degrees180 = 180,
+    Degrees270 = 270,
+};
+
+/// @brief Clockwise degrees that turn output on a panel mounted
 /// rotated in its casing.
 /// @return std::nullopt for an upright or unknown panel.
-auto get_panel_rotation() noexcept -> std::optional<std::uint16_t>;
+auto get_panel_rotation() noexcept -> std::optional<Rotation>;
 
 }  // namespace gucc::display
 

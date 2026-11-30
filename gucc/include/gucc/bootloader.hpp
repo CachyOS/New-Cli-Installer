@@ -3,6 +3,7 @@
 
 #include "gucc/export.hpp"
 
+#include "gucc/display_query.hpp"
 #include "gucc/error.hpp"
 
 #include <cstdint>
@@ -118,8 +119,7 @@ struct LimineInstallConfig final {
     std::optional<std::string> splash_path;
     // OS entry name limine-entry-tool adds kernels under
     std::string os_name{"Linux"};
-    // 0, 90, 180 or 270
-    std::optional<std::uint16_t> interface_rotation;
+    std::optional<display::Rotation> interface_rotation;
     // listed under "Other systems and bootloaders"
     std::vector<LimineChainload> other_entries;
 };

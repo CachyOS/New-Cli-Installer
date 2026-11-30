@@ -158,7 +158,7 @@ TEST_CASE("limine.conf gen test")
         gucc::bootloader::LimineInstallConfig config{};
         config.is_efi             = false;
         config.os_name            = "CachyOS"s;
-        config.interface_rotation = 270;
+        config.interface_rotation = gucc::display::Rotation::Degrees270;
         REQUIRE_EQ(gucc::bootloader::gen_limine_config(config, kMachineId, std::nullopt), LIMINE_CONF_BIOS_PLAIN_TEST);
     }
     SECTION("other systems")

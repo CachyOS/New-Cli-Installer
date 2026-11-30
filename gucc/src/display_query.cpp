@@ -3,8 +3,6 @@
 
 #include "detail/lsblk_json.hpp"
 
-#include <array>  // for array
-
 #include <rapidjson/document.h>
 
 using namespace std::string_literals;
@@ -13,9 +11,6 @@ using namespace std::string_view_literals;
 namespace {
 
 using gucc::display::detail::parse_panel_orientation;
-
-// indexed by DRM orientation
-constexpr std::array<std::uint16_t, 4> kDegrees{0, 180, 270, 90};
 
 constexpr auto get_rotation_val() noexcept {
     return gucc::utils::query_output({"/usr/bin/drm_info"s, "-j"s})
@@ -50,12 +45,18 @@ auto parse_panel_orientation(std::string_view drm_info_json) noexcept -> std::op
 
 namespace gucc::display {
 
-auto get_panel_rotation() noexcept -> std::optional<std::uint16_t> {
+auto get_panel_rotation() noexcept -> std::optional<Rotation> {
     const auto orientation = get_rotation_val();
-    if (!orientation || *orientation == 0 || *orientation >= kDegrees.size()) {
+    switch (orientation.value_or(0)) {
+    case 1:
+        return Rotation::Degrees180;
+    case 2:
+        return Rotation::Degrees270;
+    case 3:
+        return Rotation::Degrees90;
+    default:
         return std::nullopt;
     }
-    return kDegrees.at(*orientation);
 }
 
 }  // namespace gucc::display
