@@ -261,7 +261,7 @@ auto enable_services(const InstallContext& ctx) noexcept
         apply_services(ctx.resolved_server->services, mountpoint);
     }
 
-    // Display manager detection (desktop mode only)
+    // Display manager detection (desktop mode only); server installs boot to multi-user.target
     if (!ctx.server_mode) {
         const auto detected = gucc::display_manager::detect_installed(mountpoint);
         if (!detected) {
@@ -274,6 +274,8 @@ auto enable_services(const InstallContext& ctx) noexcept
                 spdlog::error("Failed to configure lightdm greeter: {}", res.error().context);
             }
         }
+    } else if (auto res = gucc::services::set_default_target("multi-user.target"sv, mountpoint); !res) {
+        spdlog::warn("Failed to set default systemd target: {}", res.error().context);
     }
 
     // Enable the ufw firewall when installed (server installs configure ufw in ServerFirewall)
