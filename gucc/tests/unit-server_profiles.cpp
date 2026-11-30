@@ -65,7 +65,7 @@ TEST_CASE("server profiles")
         CHECK_EQ(parsed->schema_version, gucc::profile::kServerSchemaVersion);
         CHECK_EQ(parsed->default_profile, "minimal");
         CHECK_EQ(parsed->default_kernel, "linux-cachyos-server");
-        CHECK_EQ(parsed->profile_order, std::vector<std::string>{"minimal", "web", "container-host", "cockpit"});
+        CHECK_EQ(parsed->profile_order, std::vector<std::string>{"minimal", "web", "container-host", "cockpit", "vpn", "dev-host"});
 
         CHECK(std::ranges::contains(parsed->baseline.packages, "cachyos-server-settings"sv));
         CHECK(std::ranges::contains(parsed->baseline.packages, "openssh"sv));
@@ -73,8 +73,8 @@ TEST_CASE("server profiles")
         CHECK_EQ(parsed->baseline.firewall_tcp_ports, std::vector<std::uint16_t>{22});
         CHECK(std::ranges::contains(parsed->baseline.features, "ufw-default-deny"sv));
 
-        CHECK_EQ(parsed->profiles.size(), 4);
-        for (const auto id : {"minimal"sv, "web"sv, "container-host"sv, "cockpit"sv}) {
+        CHECK_EQ(parsed->profiles.size(), 6);
+        for (const auto id : {"minimal"sv, "web"sv, "container-host"sv, "cockpit"sv, "vpn"sv, "dev-host"sv}) {
             CAPTURE(id);
             CHECK(std::ranges::find(parsed->profiles, id, &gucc::profile::ServerProfile::id) != parsed->profiles.end());
         }
@@ -109,6 +109,27 @@ TEST_CASE("server profiles")
             REQUIRE(resolved.has_value());
             CHECK_EQ(tcp_ports(*resolved), std::vector<std::uint16_t>{22, 9090});
             CHECK(!resolved->warnings.empty());
+        }
+        SECTION("vpn adds udp 51820 and tailscaled")
+        {
+            auto resolved = gucc::profile::resolve_server_profile(*parsed, "vpn"sv, {});
+            REQUIRE(resolved.has_value());
+            CHECK_EQ(tcp_ports(*resolved), std::vector<std::uint16_t>{22});
+            CHECK_EQ(resolved->firewall_udp_ports, std::vector<std::uint16_t>{51820});
+            CHECK(std::ranges::contains(resolved->packages, "wireguard-tools"sv));
+            CHECK(std::ranges::contains(resolved->packages, "tailscale"sv));
+            CHECK(std::ranges::contains(resolved->services, "tailscaled.service"sv, &gucc::profile::ServiceEntry::name));
+            CHECK(!resolved->warnings.empty());
+        }
+        SECTION("dev-host adds development packages")
+        {
+            auto resolved = gucc::profile::resolve_server_profile(*parsed, "dev-host"sv, {});
+            REQUIRE(resolved.has_value());
+            CHECK_EQ(tcp_ports(*resolved), std::vector<std::uint16_t>{22});
+            CHECK(resolved->firewall_udp_ports.empty());
+            CHECK(std::ranges::contains(resolved->packages, "git"sv));
+            CHECK(std::ranges::contains(resolved->packages, "cmake"sv));
+            CHECK(std::ranges::contains(resolved->packages, "clang"sv));
         }
         SECTION("de-duplicated user extras")
         {

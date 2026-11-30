@@ -86,7 +86,7 @@ key, and enumerated values (`bootloader`, `fs_name`, `hw_clock`) are validated.
 | `netinstall_groups` | array | - | - | Optional package groups to install (see `net-profiles.toml`) |
 | `post_install` | string | - | - | Host script run before the target is unmounted |
 | `server_mode` | bool | `false` | - | Deprecated; legacy switch mapped to `server_profile` |
-| `server_profile` | string | - | - | Server Edition role: `minimal`/`web`/`container-host`/`db`/`cockpit` |
+| `server_profile` | string | - | - | Server Edition role: `minimal`/`web`/`container-host`/`db`/`cockpit`/`vpn`/`dev-host` |
 | `ssh_authorized_keys` | array | - | Yes (server) | Administrator SSH public keys |
 | `server_extra_packages` | array | - | - | Extra packages added on top of the profile |
 | `server_extra_tcp_ports` | array | - | - | Extra firewall TCP ports opened |
@@ -170,6 +170,8 @@ supply at least one `ssh_authorized_keys` entry.
 | `web` | Nginx |
 | `container-host` | Docker compose |
 | `cockpit` | Cockpit |
+| `vpn` | WireGuard and Tailscale VPN |
+| `dev-host` | Remote development and build host |
 
 Profile packages, services and firewall ports come from
 `server-profiles.toml` fetched fresh from upstream when reachable, otherwise
