@@ -29,18 +29,21 @@ namespace json = gucc::detail::lsblk_json;
 using BlockDevice = gucc::disk::BlockDevice;
 
 auto to_block_device(const rapidjson::Value& obj) -> BlockDevice {
-    auto device      = BlockDevice{};
-    device.name      = json::string(obj, "name"sv).value_or(""sv);
-    device.type      = json::string(obj, "type"sv).value_or(""sv);
-    device.fstype    = json::string(obj, "fstype"sv).value_or(""sv);
-    device.uuid      = json::string(obj, "uuid"sv).value_or(""sv);
-    device.model     = json::owned_string(obj, "model"sv);
-    device.pkname    = json::owned_string(obj, "pkname"sv);
-    device.label     = json::owned_string(obj, "label"sv);
-    device.partuuid  = json::owned_string(obj, "partuuid"sv);
-    device.size      = json::uint64(obj, "size"sv);
-    device.pttype    = json::owned_string(obj, "pttype"sv);
-    device.ptuuid    = json::owned_string(obj, "ptuuid"sv);
+    auto device     = BlockDevice{};
+    device.name     = json::string(obj, "name"sv).value_or(""sv);
+    device.type     = json::string(obj, "type"sv).value_or(""sv);
+    device.fstype   = json::string(obj, "fstype"sv).value_or(""sv);
+    device.uuid     = json::string(obj, "uuid"sv).value_or(""sv);
+    device.model    = json::owned_string(obj, "model"sv);
+    device.pkname   = json::owned_string(obj, "pkname"sv);
+    device.label    = json::owned_string(obj, "label"sv);
+    device.partuuid = json::owned_string(obj, "partuuid"sv);
+    device.size     = json::uint64(obj, "size"sv);
+    device.pttype   = json::owned_string(obj, "pttype"sv);
+    device.ptuuid   = json::owned_string(obj, "ptuuid"sv);
+    if (const auto number = json::uint64(obj, "partn"sv); number && *number > 0 && std::in_range<std::uint32_t>(*number)) {
+        device.part_number = static_cast<std::uint32_t>(*number);
+    }
     device.transport = json::string(obj, "tran"sv).value_or(""sv);
     device.removable = json::boolean(obj, "rm"sv).value_or(false);
 

@@ -400,11 +400,15 @@ auto other_limine_entries(const InstallContext& ctx, const TargetRoot& root) noe
                 .efi_path = *std::move(found.efi_path),
             });
         } else {
+            if (!device->part_number) {
+                spdlog::warn("limine: no partition number for {}, skipping BIOS chainload entry", found.device);
+                continue;
+            }
             entries.emplace_back(LimineBiosChainload{
                 .name      = std::move(found.pretty_name),
                 .disk_id   = *device->ptuuid,
                 .is_gpt    = *device->pttype == "gpt"sv,
-                .partition = gucc::disk::parse_partition_number(found.device),
+                .partition = *device->part_number,
             });
         }
     }
