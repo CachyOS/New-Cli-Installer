@@ -8,14 +8,19 @@
 #include "gucc/block_devices.hpp"
 #include "gucc/conf.hpp"
 #include "gucc/crypto_detection.hpp"
+#include "gucc/display_query.hpp"
 #include "gucc/file_utils.hpp"
 #include "gucc/io_utils.hpp"
 #include "gucc/kernel_params.hpp"
 #include "gucc/mount_partitions.hpp"
 #include "gucc/mtab.hpp"
+#include "gucc/os_prober.hpp"
 #include "gucc/pacman.hpp"
+#include "gucc/ranges_utils.hpp"
 #include "gucc/string_utils.hpp"
+#include "gucc/system_query.hpp"
 
+#include <cstdint>      // for uint16_t
 #include <expected>     // for unexpected
 #include <filesystem>   // for exists, create_directory
 #include <optional>     // for optional
@@ -360,6 +365,54 @@ auto install_systemd_boot(const InstallContext& ctx, const TargetRoot& root) noe
     return {};
 }
 
+// we rotate limine screen for handhelds on calamares so do the same here
+auto limine_rotation() noexcept -> std::optional<std::uint16_t> {
+    if (gucc::utils::trim(gucc::file_utils::read_first_line("/etc/edition-tag"sv)) != "handheld"sv) {
+        return std::nullopt;
+    }
+    return gucc::display::get_panel_rotation();
+}
+
+// EFI loaders on EFI, partition boot sectors on BIOS
+auto other_limine_entries(const InstallContext& ctx, const TargetRoot& root) noexcept -> std::vector<gucc::bootloader::LimineChainload> {
+    using gucc::bootloader::LimineBiosChainload;
+    using gucc::bootloader::LimineEfiChainload;
+
+    if (ctx.disable_os_prober) {
+        return {};
+    }
+    const auto& own_root = root.device ? root.device->name : root.mount.device;
+    const bool is_efi    = ctx.is_uefi();
+
+    std::vector<gucc::bootloader::LimineChainload> entries;
+    for (auto& found : gucc::os_prober::probe()) {
+        if (found.device == own_root || found.efi_path.has_value() != is_efi) {
+            continue;
+        }
+        const auto* device = gucc::utils::find_ptr(root.devices, found.device, &gucc::disk::BlockDevice::name);
+        const bool has_id  = device != nullptr && (is_efi ? device->partuuid.has_value() : device->ptuuid && device->pttype);
+        if (!has_id) {
+            spdlog::warn("limine: no partition id for {} ({}), not listing it", found.device, found.pretty_name);
+            continue;
+        }
+        if (is_efi) {
+            entries.emplace_back(LimineEfiChainload{
+                .name     = std::move(found.pretty_name),
+                .partuuid = *device->partuuid,
+                .efi_path = *std::move(found.efi_path),
+            });
+        } else {
+            entries.emplace_back(LimineBiosChainload{
+                .name      = std::move(found.pretty_name),
+                .disk_id   = *device->ptuuid,
+                .is_gpt    = *device->pttype == "gpt"sv,
+                .partition = gucc::disk::parse_partition_number(found.device),
+            });
+        }
+    }
+    return entries;
+}
+
 auto install_limine(const InstallContext& ctx, const TargetRoot& root) noexcept
     -> std::expected<void, std::string> {
     spdlog::info("Installing Limine...");
@@ -371,29 +424,29 @@ auto install_limine(const InstallContext& ctx, const TargetRoot& root) noexcept
         return std::unexpected(std::move(params.error()));
     }
 
-    const bool is_efi_mode = ctx.is_uefi();
-    const gucc::bootloader::LimineInstallConfig limine_install_config{
-        .is_efi          = is_efi_mode,
-        .is_removable    = root.is_removable,
-        .root_mountpoint = mountpoint,
-        .boot_mountpoint = boot_mountpoint,
-        .kernel_params   = *std::move(params),
-        .bios_device     = is_efi_mode ? std::nullopt : std::optional{ctx.device},
-        .efi_directory   = ctx.uefi_mount,
-    };
-
+    // before probing other systems, which is slow and wasted if this fails
     if (auto res = cachyos::installer::install_packages({"limine-mkinitcpio-hook"}, mountpoint, ctx.hostcache); !res) {
         return std::unexpected(fmt::format(FMT_COMPILE("failed to install limine-mkinitcpio-hook: {}"), res.error()));
     }
 
+    const bool is_efi_mode = ctx.is_uefi();
+    const gucc::bootloader::LimineInstallConfig limine_install_config{
+        .is_efi             = is_efi_mode,
+        .is_removable       = root.is_removable,
+        .root_mountpoint    = mountpoint,
+        .boot_mountpoint    = boot_mountpoint,
+        .kernel_params      = *std::move(params),
+        .bios_device        = is_efi_mode ? std::nullopt : std::optional{ctx.device},
+        .efi_directory      = ctx.uefi_mount,
+        .splash_path        = "/usr/share/wallpapers/cachyos-wallpapers/limine-splash.png"s,
+        .os_name            = "CachyOS"s,
+        .interface_rotation = limine_rotation(),
+        .other_entries      = other_limine_entries(ctx, root),
+    };
+
     // NOTE: should also be fatal with config/kind of option
     if (auto res = lift(gucc::pacman::ensure_installed("cachyos-wallpapers"sv)); !res) {
         spdlog::warn("Failed to install cachyos-wallpapers: {}", res.error());
-    }
-
-    const auto limine_splash = target_path(boot_mountpoint, "/limine-splash.png"sv);
-    if (auto res = gucc::file_utils::copy_file("/usr/share/wallpapers/cachyos-wallpapers/limine-splash.png", limine_splash); !res) {
-        spdlog::warn("Failed to copy limine splash: {}", res.error().context);
     }
 
     if (auto res = lift(gucc::bootloader::install_limine(limine_install_config)); !res) {
