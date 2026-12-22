@@ -47,6 +47,10 @@ auto enable_user_systemd_service(std::string_view service_name, std::string_view
     return systemctl("enable"sv, Scope::Global, service_name, root_mountpoint);
 }
 
+auto set_default_target(std::string_view target, std::string_view root_mountpoint) noexcept -> Result<void> {
+    return systemctl("set-default"sv, Scope::System, target, root_mountpoint);
+}
+
 auto is_active(std::string_view unit) noexcept -> bool {
     return utils::query_checked({"/usr/bin/systemctl"s, "is-active"s, "--quiet"s, std::string{unit}});
 }

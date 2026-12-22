@@ -20,6 +20,9 @@ auto disable_systemd_service(std::string_view service_name, std::string_view roo
 // Enables a user-level systemd service globally (--global)
 auto enable_user_systemd_service(std::string_view service_name, std::string_view root_mountpoint) noexcept -> Result<void>;
 
+// Sets the default systemd target on the target system (e.g. "multi-user.target")
+auto set_default_target(std::string_view target, std::string_view root_mountpoint) noexcept -> Result<void>;
+
 /// Whether unit is active on the host.
 auto is_active(std::string_view unit) noexcept -> bool;
 
