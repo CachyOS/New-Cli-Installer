@@ -384,12 +384,12 @@ packages = [
 # should be equal to netinstall lxqt section group in GUI installer
 packages = [
   "audiocd-kio",
-  "baka-mplayer",
   "breeze",
   "breeze-gtk",
   "featherpad",
   "gvfs",
   "gvfs-mtp",
+  "haruna",
   "kio-fuse",
   "libstatgrab",
   "libsysstat",
