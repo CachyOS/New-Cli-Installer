@@ -368,7 +368,9 @@ auto install_refind(const RefindInstallConfig& refind_install_config) noexcept -
 
 auto gen_limine_config(const LimineInstallConfig& limine_install_config, std::string_view machine_id, std::optional<std::string_view> wallpaper_file) noexcept -> std::string {
     // NOTE: entry 1 is the OS directory, which cannot boot. 2 is its first kernel
-    std::string result{"timeout: 5\ndefault_entry: 2\n"};
+    // Other systems need time to be picked. With only CachyOS, any key still stops the countdown
+    std::string result{limine_install_config.other_entries.empty() ? "timeout: 1\n" : "timeout: 5\n"};
+    result += "default_entry: 2\n"sv;
     if (limine_install_config.is_efi) {
         result += "remember_last_entry: yes\n"sv;
     }

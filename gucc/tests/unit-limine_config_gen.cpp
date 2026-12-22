@@ -99,7 +99,7 @@ TEST_CASE("limine config gen test")
     }
 }
 
-static constexpr auto LIMINE_CONF_EFI_THEME_TEST = R"(timeout: 5
+static constexpr auto LIMINE_CONF_EFI_THEME_TEST = R"(timeout: 1
 default_entry: 2
 remember_last_entry: yes
 
@@ -117,7 +117,7 @@ wallpaper: boot():/limine-splash.png
 comment: machine-id=0123456789abcdef0123456789abcdef
 /+CachyOS
 )"sv;
-static constexpr auto LIMINE_CONF_BIOS_PLAIN_TEST = R"(timeout: 5
+static constexpr auto LIMINE_CONF_BIOS_PLAIN_TEST = R"(timeout: 1
 default_entry: 2
 interface_rotation: 270
 
