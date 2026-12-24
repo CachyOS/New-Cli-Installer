@@ -757,6 +757,17 @@ TEST_CASE("initcpio deferral hook")
         CHECK_FALSE(fs::exists(script));
         REQUIRE(gucc::initcpio::remove_deferral_hook(root.string()));
     }
+    SECTION("keeps the hook of a package")
+    {
+        // the bootloader step installs limine-mkinitcpio-hook, then cleanup removes the deferral hook again
+        static constexpr auto kPackageHook = "[Action]\nExec = /usr/share/libalpm/scripts/limine-mkinitcpio-install\n"sv;
+        REQUIRE(gucc::initcpio::install_deferral_hook(root.string()));
+        REQUIRE(gucc::initcpio::remove_deferral_hook(root.string()));
+        REQUIRE(gucc::file_utils::write_file(hook.string(), kPackageHook));
+        REQUIRE(gucc::initcpio::remove_deferral_hook(root.string()));
+        CHECK_EQ(gucc::file_utils::read_whole_file(hook.string()), kPackageHook);
+        CHECK_FALSE(fs::exists(script));
+    }
 
     fs::remove_all(root);
 }

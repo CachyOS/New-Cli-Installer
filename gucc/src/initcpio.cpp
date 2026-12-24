@@ -316,7 +316,15 @@ auto install_deferral_hook(std::string_view root) noexcept -> Result<void> {
 }
 
 auto remove_deferral_hook(std::string_view root) noexcept -> Result<void> {
+    // limine-mkinitcpio-hook ships its own hook at the same path, that one has to stay
+    const auto hook_path = utils::target_path(root, kDeferralHookPath);
+    std::error_code exists_ec{};
+    const bool is_foreign = ::fs::exists(hook_path, exists_ec) && file_utils::read_whole_file(hook_path) != kDeferralHook;
+
     for (const auto path : {kDeferralHookPath, kDeferralScriptPath}) {
+        if (is_foreign && path == kDeferralHookPath) {
+            continue;
+        }
         std::error_code ec{};
         ::fs::remove(utils::target_path(root, path), ec);
         if (ec) {
