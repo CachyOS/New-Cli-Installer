@@ -71,6 +71,17 @@ TEST_CASE("locale")
 
             fs::remove_all(folder_testpath);
         }
+        SECTION("locale.conf gets the charset the name lacks")
+        {
+            fs::create_directories(folder_path);
+            fs::copy_file(GUCC_TEST_DIR "/files/locale.gen", dest_locale_gen, fs::copy_options::overwrite_existing);
+
+            REQUIRE(gucc::locale::prepare_locale_set("en_IN"sv, folder_testpath));
+            CHECK(gucc::file_utils::read_whole_file(dest_locale_conf).starts_with("LANG=\"en_IN.UTF-8\"\n"));
+            CHECK_EQ(filtered_res(gucc::file_utils::read_whole_file(dest_locale_gen)), "en_IN UTF-8\n");
+
+            fs::remove_all(folder_testpath);
+        }
         SECTION("set locale at invalid file path")
         {
             REQUIRE_FALSE(gucc::locale::prepare_locale_set("ru_RU.UTF-8"sv, folder_testpath));
@@ -254,5 +265,29 @@ TEST_CASE("uncomment_locale")
         REQUIRE_EQ(uncomment_locale("  #en_US.UTF-8 UTF-8", "en_US.UTF-8"), "  en_US.UTF-8 UTF-8");
         REQUIRE_EQ(uncomment_locale("#en_US.UTF-8\r\n", "en_US.UTF-8"), "en_US.UTF-8\r\n");
         REQUIRE_EQ(uncomment_locale("", "en_US.UTF-8"), "");
+    }
+}
+
+TEST_CASE("with_charset")
+{
+    using gucc::locale::detail::with_charset;
+
+    const auto& locale_gen = gucc::file_utils::read_whole_file(GUCC_TEST_DIR "/files/locale.gen");
+    REQUIRE_FALSE(locale_gen.empty());
+
+    SECTION("UTF-8 locales without a charset in their name")
+    {
+        CHECK_EQ(with_charset(locale_gen, "en_IN"), "en_IN.UTF-8");
+        CHECK_EQ(with_charset(locale_gen, "vi_VN"), "vi_VN.UTF-8");
+        CHECK_EQ(with_charset(locale_gen, "ca_ES@valencia"), "ca_ES.UTF-8@valencia");
+    }
+    SECTION("the name stays as it is")
+    {
+        CHECK_EQ(with_charset(locale_gen, "ru_RU.UTF-8"), "ru_RU.UTF-8");
+        CHECK_EQ(with_charset(locale_gen, "en_US"), "en_US");
+        CHECK_EQ(with_charset(locale_gen, "de_DE@euro"), "de_DE@euro");
+        CHECK_EQ(with_charset(locale_gen, "xx_XX"), "xx_XX");
+        CHECK_EQ(with_charset(""sv, "en_IN"), "en_IN");
+        CHECK_EQ(with_charset(locale_gen, ""), "");
     }
 }
