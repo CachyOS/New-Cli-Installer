@@ -46,6 +46,9 @@ namespace gucc::locale::detail {
 
 [[nodiscard]] auto uncomment_locale(std::string_view content, std::string_view locale) noexcept -> std::string;
 
+/// @brief Name of @p locale with its charset, if the locale.gen in @p content has it as a UTF-8 locale.
+[[nodiscard]] auto with_charset(std::string_view content, std::string_view locale) noexcept -> std::string;
+
 }  // namespace gucc::locale::detail
 
 GUCC_EXPORT_END
