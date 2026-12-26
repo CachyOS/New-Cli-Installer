@@ -1,5 +1,6 @@
 #include "gucc/bootloader.hpp"
 #include "detail/initcpio_impl.hpp"
+#include "gucc/block_devices.hpp"
 #include "gucc/conf.hpp"
 #include "gucc/file_utils.hpp"
 #include "gucc/initcpio.hpp"
@@ -7,6 +8,8 @@
 #include "gucc/kernel_params.hpp"
 #include "gucc/string_utils.hpp"
 
+#include <algorithm>   // for min
+#include <cstdint>     // for uint64_t
 #include <filesystem>  // for path
 #include <ranges>      // for ranges::*
 #include <string>      // for string
@@ -485,7 +488,22 @@ auto install_limine(const LimineInstallConfig& limine_install_config) noexcept -
 }
 
 auto clear_bios_boot(std::string_view device) noexcept -> Result<void> {
-    return utils::exec_or_error({"/usr/bin/dd"s, "if=/dev/zero"s, fmt::format(FMT_COMPILE("of={}"), device), "seek=1"s, "count=2047"s}, "clear bios boot"sv);
+    // only MBR leaves the sectors before the first partition unused, GPT has the partition table there
+    const auto disk = disk::query_block_device(device);
+    if (!disk || disk->pttype != "dos"sv) {
+        spdlog::info("not clearing the start of {}: partition table is '{}'", device, disk ? disk->pttype.value_or("unknown"s) : "unknown"s);
+        return {};
+    }
+
+    // old partitioning tools start the first partition at sector 63
+    std::uint64_t first_used_sector{2048};
+    const auto starts = utils::query_output({"/usr/bin/lsblk"s, "-nro"s, "START"s, std::string{device}}).value_or(""s);
+    for (const auto line : utils::make_split_view(starts)) {
+        if (const auto start = utils::parse_uint<std::uint64_t>(utils::trim(line)); start && *start > 0) {
+            first_used_sector = std::min(first_used_sector, *start);
+        }
+    }
+    return utils::exec_or_error({"/usr/bin/dd"s, "if=/dev/zero"s, fmt::format(FMT_COMPILE("of={}"), device), "seek=1"s, fmt::format(FMT_COMPILE("count={}"), first_used_sector - 1)}, "clear bios boot"sv);
 }
 
 }  // namespace gucc::bootloader

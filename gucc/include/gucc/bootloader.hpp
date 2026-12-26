@@ -168,6 +168,8 @@ auto bootloader_from_string(std::string_view name) noexcept -> std::optional<Boo
 // Convert BootloaderType to string
 auto bootloader_to_string(BootloaderType type) noexcept -> std::string_view;
 
+// Zero the unused sectors between the MBR and the first partition.
+// Does nothing on other partition tables, GPT is stored in these sectors.
 auto clear_bios_boot(std::string_view device) noexcept -> Result<void>;
 
 }  // namespace gucc::bootloader
