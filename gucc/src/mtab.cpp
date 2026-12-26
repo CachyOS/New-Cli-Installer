@@ -42,11 +42,11 @@ auto parse_mtab_content(std::string_view mtab_content, std::string_view root_mou
             continue;
         }
         const auto& [device, raw_mountpoint, fstype, options] = fields;
-        if (!raw_mountpoint.contains('\\') && !raw_mountpoint.starts_with(root_mountpoint)) {
+        if (!raw_mountpoint.contains('\\') && !utils::is_in_tree(raw_mountpoint, root_mountpoint)) {
             continue;
         }
         auto mountpoint = unescape_field(raw_mountpoint);
-        if (mountpoint.starts_with(root_mountpoint)) {
+        if (utils::is_in_tree(mountpoint, root_mountpoint)) {
             entries.emplace_back(MTabEntry{
                 .device     = unescape_field(device),
                 .mountpoint = std::move(mountpoint),

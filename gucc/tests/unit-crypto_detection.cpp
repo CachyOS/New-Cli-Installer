@@ -314,6 +314,13 @@ TEST_CASE("crypto_detection")
             CHECK(result[1] == "/dev/sda2"sv);
             CHECK(result[2] == "/dev/sda3"sv);
         }
+        SECTION("a mount next to /mnt is left out")
+        {
+            const std::vector<BlockDevice> with_usb{devices[1], make_device("/dev/sdc1", "part", "vfat", "usb-uuid", std::nullopt, "/mnt2"s)};
+            auto result = gucc::disk::list_mounted_devices(with_usb, "/mnt"sv);
+            REQUIRE(result.size() == 1);
+            CHECK(result[0] == "/dev/sda2"sv);
+        }
         SECTION("single mount")
         {
             auto result = gucc::disk::list_mounted_devices(devices, "/other"sv);

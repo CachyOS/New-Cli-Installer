@@ -118,6 +118,17 @@ TEST_CASE("mtab test")
         REQUIRE_EQ(mtab_entries[1].device, "/dev/nvme0n1p1");
         REQUIRE_EQ(mtab_entries[1].mountpoint, "/mnt/boot");
     }
+    SECTION("mounts next to the root are left out")
+    {
+        static constexpr auto kMounts = "/dev/sda2 /mnt ext4 rw 0 0\n/dev/sda1 /mnt/boot vfat rw 0 0\n/dev/sdb1 /mnt2 ext4 rw 0 0\n/dev/sdc1 /mnt\\040usb vfat rw 0 0\n"sv;
+        for (const auto root : {"/mnt"sv, "/mnt/"sv}) {
+            const auto entries = gucc::mtab::parse_mtab_content(kMounts, root);
+            REQUIRE_EQ(entries.size(), 2);
+            CHECK_EQ(entries[0].mountpoint, "/mnt");
+            CHECK_EQ(entries[1].mountpoint, "/mnt/boot");
+        }
+        CHECK_EQ(gucc::mtab::parse_mtab_content(kMounts, "/"sv).size(), 4);
+    }
     SECTION("live iso system")
     {
         static constexpr std::string_view filename{"/tmp/mtab.conf"};

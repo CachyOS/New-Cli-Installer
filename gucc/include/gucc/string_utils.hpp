@@ -228,6 +228,12 @@ constexpr auto trim(std::string_view str) noexcept -> std::string_view {
     return joined;
 }
 
+/// Whether @p path is @p root or inside of it. /mnt2 is not inside of /mnt.
+[[nodiscard]] constexpr auto is_in_tree(std::string_view path, std::string_view root) noexcept -> bool {
+    root = root.substr(0, root.find_last_not_of('/') + 1);
+    return path.starts_with(root) && (path.size() == root.size() || path[root.size()] == '/');
+}
+
 /// True when @p line starts with @p word followed by one of @p delims or the end.
 constexpr auto starts_with_word(std::string_view line, std::string_view word, std::string_view delims = " \t") noexcept -> bool {
     return line.starts_with(word) && (line.size() == word.size() || delims.contains(line[word.size()]));

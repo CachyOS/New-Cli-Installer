@@ -1,5 +1,6 @@
 #include "gucc/crypto_detection.hpp"
 #include "gucc/block_devices.hpp"
+#include "gucc/string_utils.hpp"
 
 #include <algorithm>  // for any_of
 #include <ranges>     // for ranges::*
@@ -115,7 +116,7 @@ auto is_fde(const std::vector<BlockDevice>& devices, std::string_view root_mount
 }
 
 auto list_mounted_devices(const std::vector<BlockDevice>& devices, std::string_view base_mountpoint) noexcept -> std::vector<std::string> {
-    auto filter_pred = [&base_mountpoint](const auto& mp) { return mp.starts_with(base_mountpoint); };
+    auto filter_pred = [&base_mountpoint](const auto& mp) { return utils::is_in_tree(mp, base_mountpoint); };
     std::vector<std::string> result{};
     for (const auto& dev : devices) {
         if (std::ranges::any_of(dev.mountpoints, filter_pred)) {
