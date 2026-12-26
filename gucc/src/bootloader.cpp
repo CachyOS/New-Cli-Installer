@@ -187,6 +187,16 @@ void remove_autodetect_hook(std::string_view root_mountpoint) noexcept {
     }
 }
 
+// Some firmwares don't allow to write the UEFI variables. Then try again without them,
+// the firmware can still start the fallback bootloader (EFI/BOOT) of the drive
+auto install_or_skip_uefi(std::string_view command, std::string_view skip_uefi_option, std::string_view root_mountpoint, std::string_view what) noexcept -> gucc::Result<void> {
+    if (gucc::utils::arch_chroot_checked(command, root_mountpoint)) {
+        return {};
+    }
+    spdlog::warn("Failed to {}, trying again with {}", what, skip_uefi_option);
+    return gucc::utils::arch_chroot_or_error(fmt::format(FMT_COMPILE("{} {}"), command, skip_uefi_option), root_mountpoint, what);
+}
+
 }  // namespace
 
 namespace gucc::bootloader {
@@ -230,7 +240,7 @@ auto install_systemd_boot(const SystemdBootInstallConfig& config) noexcept -> Re
 
     // Install systemd-boot onto EFI
     const auto& bootctl_cmd = fmt::format(FMT_COMPILE("bootctl --path={} install"), config.efi_directory);
-    if (auto res = utils::arch_chroot_or_error(bootctl_cmd, config.root_mountpoint, "install systemd-boot"sv); !res) {
+    if (auto res = install_or_skip_uefi(bootctl_cmd, "--variables=no"sv, config.root_mountpoint, "install systemd-boot"sv); !res) {
         return res;
     }
 
@@ -300,7 +310,10 @@ auto install_grub(const GrubConfig& grub_config, const GrubInstallConfig& grub_i
     }(grub_install_config);
 
     // Install grub on the system
-    if (auto res = utils::arch_chroot_or_error(grub_install_cmd, root_mountpoint, "install grub"sv); !res) {
+    if (auto res = grub_install_config.is_efi
+            ? install_or_skip_uefi(grub_install_cmd, "--no-nvram"sv, root_mountpoint, "install grub"sv)
+            : utils::arch_chroot_or_error(grub_install_cmd, root_mountpoint, "install grub"sv);
+        !res) {
         return res;
     }
 
