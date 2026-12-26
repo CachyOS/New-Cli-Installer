@@ -39,7 +39,7 @@ namespace cachyos::installer::steps {
     -> std::expected<void, std::string>;
 
 /// Configure LUKS-encrypted swap when @ref InstallContext::encrypt_swap is set
-/// and a swap device is known. No-op otherwise.
+/// and a swap device is known. No-op otherwise. Returns a warning if the device has no persistent name.
 [[nodiscard]] auto encrypt_swap(const InstallContext& ctx) noexcept
     -> std::vector<std::string>;
 
